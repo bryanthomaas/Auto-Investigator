@@ -16,19 +16,21 @@ from engine.repo import IGNORE_DIRS
 PACKAGE_RE = re.compile(r"^\s*package\s+([\w.]+)\s*;", re.MULTILINE)
 IMPORT_RE = re.compile(r"^\s*import\s+(?:static\s+)?([\w.*]+)\s*;", re.MULTILINE)
 TYPE_DECL_RE = re.compile(
-    r"\b(?:public|protected|private)?\s*(?:abstract|final|static|sealed|non-sealed)?\s*"
-    r"(class|interface|enum|record)\s+([A-Za-z_]\w*)"
-    r"(?:<[^>{}]+>)?"
-    r"(?:\s*\([^)]*\))?"
-    r"(?:\s+extends\s+([A-Za-z_][\w.<>,\s]*?))?"
-    r"(?:\s+implements\s+([A-Za-z_][\w.<>,\s]*?))?"
-    r"\s*\{"
+    r"\b(?:public|protected|private)?[ \t]*(?:abstract|final|static|sealed|non-sealed)?[ \t]*"
+    r"(class|interface|enum|record)[ \t]+([A-Za-z_]\w*)"
+    r"(?:<[^>{}\n]+>)?"
+    r"(?:\s*\([^)\n]*\))?"
+    r"(?:[ \t]+extends[ \t]+([A-Za-z_][\w.<>, \t]*?))?"
+    r"(?:[ \t]+implements[ \t]+([A-Za-z_][\w.<>, \t]*?))?"
+    r"[ \t]*\{"
 )
+# Linear-time single-line method header matcher (no cross-line backtracking on huge Java files)
 METHOD_RE = re.compile(
-    r"^\s*(public|protected|private)?\s*(?:static\s+|final\s+|synchronized\s+|abstract\s+)*"
-    r"([A-Za-z_][\w.<>\[\],\s?]*?)\s+([a-zA-Z_]\w*)\s*\(([^)]*)\)\s*(?:throws\s+[\w.,\s]+)?\s*\{",
+    r"^[ \t]*(public|protected|private)?[ \t]*(?:(?:static|final|synchronized|abstract|default|native)[ \t]+)*"
+    r"([A-Za-z_][\w.<>\[\]?]*)[ \t]+([a-zA-Z_]\w*)[ \t]*\(([^)\n]*)\)[ \t]*(?:throws[ \t]+[\w., \t]+)?[ \t]*\{",
     re.MULTILINE,
 )
+IDENT_TOKEN_RE = re.compile(r"\b[A-Z][A-Za-z0-9_]*\b")
 SKIP_METHOD_NAMES = {"if", "for", "while", "switch", "catch", "try", "synchronized", "else", "return"}
 GRADLE_DEP_RE = re.compile(
     r"""(implementation|testImplementation|api|compileOnly|runtimeOnly|testRuntimeOnly)\s*\(?\s*['"]([^:'"]+):([^:'"]+)(?::([^'"]+))?['"]\s*\)?"""
@@ -36,12 +38,9 @@ GRADLE_DEP_RE = re.compile(
 
 
 def _strip_comments(source: str) -> str:
-    """Replace comments with same-line spaces so line numbers stay exact."""
-    def _blank(match: re.Match) -> str:
-        return "".join("\n" if ch == "\n" else " " for ch in match.group(0))
-
-    no_block = re.sub(r"/\*.*?\*/", _blank, source, flags=re.DOTALL)
-    return re.sub(r"//[^\n]*", lambda m: " " * len(m.group(0)), no_block)
+    """Replace comments with newlines only so line numbers stay exact in O(n) time."""
+    no_block = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"), source, flags=re.DOTALL)
+    return re.sub(r"//[^\n]*", "", no_block)
 
 
 def _parse_pom_xml(pom_path: Path) -> Tuple[str, List[JavaDependency]]:
@@ -267,7 +266,7 @@ def index_java_project(repo_path: str | Path, repo_name: str, file_tree: List[st
             )
         )
 
-    # Resolve internal class-to-class dependency edges
+    # Resolve internal class-to-class dependency edges in O(total_tokens) using set intersection
     known_names = {c.name for c in classes}
     edges: List[Tuple[str, str]] = []
     seen_edges = set()
@@ -279,11 +278,8 @@ def index_java_project(repo_path: str | Path, repo_name: str, file_tree: List[st
             simple = imp.rsplit(".", 1)[-1]
             if simple in known_names and simple != cls.name:
                 deps_found.add(simple)
-        for other in known_names:
-            if other == cls.name or other in deps_found:
-                continue
-            if re.search(rf"\b{re.escape(other)}\b", clean):
-                deps_found.add(other)
+        tokens = set(IDENT_TOKEN_RE.findall(clean))
+        deps_found.update((tokens & known_names) - {cls.name})
 
         cls.depends_on = sorted(deps_found)
         for target in cls.depends_on:

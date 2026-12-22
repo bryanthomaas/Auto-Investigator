@@ -1,4 +1,5 @@
 import React from 'react';
+import { ThinkingOrb } from 'thinking-orbs';
 import {
   GitBranch,
   Search,
@@ -6,9 +7,18 @@ import {
   FlaskConical,
   CheckCircle2,
   AlertCircle,
-  Loader2,
   Terminal,
 } from 'lucide-react';
+
+const STAGE_ORB_MAP = {
+  QUEUED: { state: 'connecting', label: 'Connecting to repository' },
+  CLONING: { state: 'connecting', label: 'Cloning repository' },
+  INDEXING: { state: 'searching', label: 'Indexing Java classes & dependencies' },
+  INVESTIGATING: { state: 'solving', label: 'Investigating code & bugs' },
+  TESTING: { state: 'working', label: 'Compiling & running JUnit 5' },
+  VERIFYING: { state: 'weaving', label: 'Verifying patches & diff' },
+  COMPLETED: { state: 'breathing', label: 'Investigation complete' },
+};
 
 export default function LiveProgress({ status, progress, message, error, toolTrace = [], onRetry }) {
   const stages = [
@@ -29,6 +39,7 @@ export default function LiveProgress({ status, progress, message, error, toolTra
   };
 
   const displayProgress = typeof progress === 'number' ? progress : 10;
+  const orbMeta = STAGE_ORB_MAP[status] || STAGE_ORB_MAP.INVESTIGATING;
 
   return (
     <div className="w-full max-w-2xl mx-auto ocean-card p-6 sm:p-8 rounded-2xl border border-[#FEFDFE]/20 shadow-xl bg-[#012EA8]">
@@ -50,35 +61,29 @@ export default function LiveProgress({ status, progress, message, error, toolTra
         </div>
       ) : (
         <div className="flex flex-col items-center text-center">
-          <div className="relative w-20 h-20 mb-4">
-            <svg className="w-full h-full -rotate-90" viewBox="0 0 100 100">
-              <circle cx="50" cy="50" r="42" stroke="currentColor" strokeWidth="5" fill="none" className="text-[#FEFDFE]/15" />
-              <circle
-                cx="50"
-                cy="50"
-                r="42"
-                stroke="currentColor"
-                strokeWidth="5"
-                fill="none"
-                strokeDasharray={264}
-                strokeDashoffset={264 - (264 * displayProgress) / 100}
-                strokeLinecap="round"
-                style={{ transition: 'stroke-dashoffset 0.35s ease' }}
-                className="text-[#C7FC02]"
+          {/* Animated 2D Dot-Matrix ThinkingOrb tied to live agent stage */}
+          <div className="relative flex flex-col items-center mb-5">
+            <div className="relative flex items-center justify-center w-28 h-28 rounded-full bg-[#012487] border border-[#C7FC02]/30 shadow-[0_0_28px_rgba(199,252,2,0.16)]">
+              <ThinkingOrb
+                state={orbMeta.state}
+                size={64}
+                theme="dark"
+                color="#C7FC02"
+                speed={status === 'COMPLETED' ? 0.85 : 1.2}
+                aria-label={`${orbMeta.label} (${displayProgress}%)`}
+                style={{ transform: 'scale(1.35)' }}
               />
-            </svg>
-            <div className="absolute inset-0 flex items-center justify-center">
-              <span className="text-lg font-mono font-bold text-[#FEFDFE] tabular-nums">{displayProgress}%</span>
+            </div>
+            <div className="mt-3 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#012487] border border-[#FEFDFE]/15 text-xs font-mono">
+              <span className="text-[#C7FC02] font-bold tabular-nums">{displayProgress}%</span>
+              <span className="text-[#B2C6FA]">·</span>
+              <span className="text-[#E4EBFE] uppercase tracking-wider text-[10px]">{orbMeta.state}</span>
             </div>
           </div>
 
           <h3 className="text-lg font-semibold font-display text-[#FEFDFE] mb-1 flex items-center gap-2">
-            {status === 'COMPLETED' ? (
-              <CheckCircle2 className="w-4 h-4 text-[#C7FC02]" />
-            ) : (
-              <Loader2 className="w-4 h-4 animate-spin text-[#C7FC02]" />
-            )}
-            {status === 'COMPLETED' ? 'Investigation Complete' : 'Autonomous Agent Running'}
+            {status === 'COMPLETED' && <CheckCircle2 className="w-4 h-4 text-[#C7FC02]" />}
+            <span>{status === 'COMPLETED' ? 'Investigation Complete' : 'Autonomous Agent Running'}</span>
           </h3>
           <p className="text-xs text-[#E4EBFE] font-mono mb-5 min-h-[18px]">
             {message || 'Analyzing Java classes and executing tests...'}
