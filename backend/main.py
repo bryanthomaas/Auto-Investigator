@@ -20,6 +20,9 @@ app = FastAPI(
     version="3.0.0",
 )
 
+# Keep strong references to background job tasks so Python GC never cancels them
+_background_tasks: set[asyncio.Task] = set()
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
@@ -93,7 +96,7 @@ async def create_job(request: JobRequest):
         progress=5,
     )
 
-    asyncio.create_task(
+    task = asyncio.create_task(
         job_manager.process_job(
             job_id=job_id,
             repo_url=normalized_url,
@@ -103,6 +106,8 @@ async def create_job(request: JobRequest):
             max_steps=request.max_steps,
         )
     )
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
     return {"job_id": job_id, "status": "QUEUED"}
 
 
