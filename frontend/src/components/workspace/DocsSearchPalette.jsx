@@ -1,199 +1,125 @@
-import React, { useRef, useMemo } from 'react';
-import { gsap } from 'gsap';
-import { useGSAP } from '@gsap/react';
-import { 
-  Search, 
-  X, 
-  ArrowRight, 
-  Layers, 
-  FolderTree, 
-  Terminal, 
-  BookOpen, 
-  Workflow, 
+import React, { useMemo } from 'react';
+import {
+  Search,
+  X,
+  ArrowRight,
+  Workflow,
+  Bug,
+  FlaskConical,
+  GitPullRequest,
   FileCode2,
-  Sparkles 
+  Compass,
 } from 'lucide-react';
 
-gsap.registerPlugin(useGSAP);
-
-export default function DocsSearchPalette({ 
-  docs, 
-  searchQuery, 
-  onSearchChange, 
-  onSelectSection, 
-  isOpen, 
-  onClose 
-}) {
-  const containerRef = useRef(null);
-
-  useGSAP(() => {
-    if (!containerRef.current) return;
-    if (isOpen) {
-      gsap.fromTo(
-        containerRef.current,
-        { autoAlpha: 0, y: -10, scale: 0.98 },
-        { autoAlpha: 1, y: 0, scale: 1, duration: 0.25, ease: 'power2.out' }
-      );
-    }
-  }, { scope: containerRef, dependencies: [isOpen] });
-
-  const searchResults = useMemo(() => {
-    if (!docs || !searchQuery || searchQuery.trim().length < 2) return [];
+export default function DocsSearchPalette({ report, searchQuery, onSelectSection, isOpen, onClose }) {
+  const results = useMemo(() => {
+    if (!report || !searchQuery || searchQuery.trim().length < 2) return [];
     const q = searchQuery.toLowerCase().trim();
-    const results = [];
+    const out = [];
 
-    // Helper to find preview snippet
-    const getSnippet = (text) => {
-      if (!text) return '';
-      const idx = text.toLowerCase().indexOf(q);
-      if (idx === -1) return text.substring(0, 80) + '...';
-      const start = Math.max(0, idx - 30);
-      const end = Math.min(text.length, idx + q.length + 50);
-      return (start > 0 ? '...' : '') + text.substring(start, end) + (end < text.length ? '...' : '');
-    };
-
-    // 1. Overview
-    if (docs.overview?.toLowerCase().includes(q)) {
-      results.push({
-        sectionId: 'overview',
-        title: 'Project Overview',
-        icon: Sparkles,
-        snippet: getSnippet(docs.overview)
-      });
+    if (report.overview?.toLowerCase().includes(q)) {
+      out.push({ sectionId: 'overview', title: 'Overview Summary', icon: Compass, snippet: report.overview.slice(0, 100) });
     }
 
-    // 2. Architecture
-    if (docs.architecture?.toLowerCase().includes(q) || docs.mermaid_diagram?.toLowerCase().includes(q)) {
-      results.push({
-        sectionId: 'architecture',
-        title: 'Architecture & System Flow',
-        icon: Workflow,
-        snippet: getSnippet(docs.architecture || docs.mermaid_diagram)
-      });
-    }
-
-    // 3. Tech Stack
-    docs.tech_stack?.forEach(item => {
-      if (item.name?.toLowerCase().includes(q) || item.purpose?.toLowerCase().includes(q) || item.category?.toLowerCase().includes(q)) {
-        results.push({
-          sectionId: 'tech_stack',
-          title: `Tech Stack: ${item.name}`,
-          icon: Layers,
-          snippet: `${item.category}: ${item.purpose}`
+    (report.java_index?.classes || []).forEach((cls) => {
+      if (cls.name.toLowerCase().includes(q) || cls.file_path.toLowerCase().includes(q)) {
+        out.push({
+          sectionId: 'classes',
+          title: `Class: ${cls.name}`,
+          icon: Workflow,
+          snippet: `${cls.file_path} · ${cls.methods?.length || 0} methods`,
         });
       }
     });
 
-    // 4. Modules
-    docs.modules?.forEach(mod => {
-      if (mod.name?.toLowerCase().includes(q) || mod.path?.toLowerCase().includes(q) || mod.purpose?.toLowerCase().includes(q)) {
-        results.push({
-          sectionId: 'modules',
-          title: `Module: ${mod.name} (${mod.path})`,
-          icon: FolderTree,
-          snippet: mod.purpose
+    (report.bugs || []).forEach((bug) => {
+      if (
+        bug.title.toLowerCase().includes(q) ||
+        bug.file_path.toLowerCase().includes(q) ||
+        bug.description.toLowerCase().includes(q)
+      ) {
+        out.push({
+          sectionId: 'bugs',
+          title: `${bug.id}: ${bug.title}`,
+          icon: Bug,
+          snippet: `${bug.file_path}:${bug.line_start}`,
         });
       }
     });
 
-    // 5. API Reference
-    if (docs.api_reference?.toLowerCase().includes(q)) {
-      results.push({
-        sectionId: 'api_reference',
-        title: 'API Reference & Endpoints',
-        icon: Terminal,
-        snippet: getSnippet(docs.api_reference)
+    if (report.failure_analysis?.toLowerCase().includes(q)) {
+      out.push({
+        sectionId: 'tests',
+        title: 'Failure & Test Analysis',
+        icon: FlaskConical,
+        snippet: report.failure_analysis.slice(0, 100),
       });
     }
 
-    // 6. Getting Started
-    if (docs.getting_started?.toLowerCase().includes(q)) {
-      results.push({
-        sectionId: 'getting_started',
-        title: 'Getting Started Guide',
-        icon: BookOpen,
-        snippet: getSnippet(docs.getting_started)
+    if (report.git_diff?.toLowerCase().includes(q)) {
+      out.push({
+        sectionId: 'changes',
+        title: 'Proposed Code Diff & PR',
+        icon: GitPullRequest,
+        snippet: `${report.proposed_changes?.length || 0} modified file(s)`,
       });
     }
 
-    // 7. File Tree matches
-    const matchingFiles = docs.file_tree?.filter(f => (f?.name || f || '').toString().toLowerCase().includes(q)) || [];
-    if (matchingFiles.length > 0) {
-      results.push({
+    const files = (report.file_tree || []).filter((f) => f.toLowerCase().includes(q));
+    if (files.length > 0) {
+      out.push({
         sectionId: 'file_tree',
-        title: `Files (${matchingFiles.length} matched)`,
+        title: `Files (${files.length} matched)`,
         icon: FileCode2,
-        snippet: matchingFiles.slice(0, 3).map(f => (f?.name || f)).join(', ') + (matchingFiles.length > 3 ? ` +${matchingFiles.length - 3} more` : '')
+        snippet: files.slice(0, 3).join(', '),
       });
     }
 
-    return results;
-  }, [docs, searchQuery]);
+    return out.slice(0, 12);
+  }, [report, searchQuery]);
 
-  if (!isOpen && (!searchQuery || searchQuery.trim().length === 0)) return null;
+  if (!isOpen) return null;
 
   return (
-    <div 
-      ref={containerRef}
-      className="absolute top-full left-0 right-0 mt-2 z-50 bg-[#012487] opacity-100 rounded-xl border border-[#FEFDFE]/20 shadow-2xl overflow-hidden max-h-[420px] flex flex-col"
-    >
+    <div className="absolute top-full left-0 right-0 mt-2 z-50 bg-[#012487] rounded-xl border border-[#FEFDFE]/20 shadow-2xl overflow-hidden max-h-[400px] flex flex-col">
       <div className="flex items-center justify-between px-4 py-2.5 bg-[#012EA8] border-b border-[#FEFDFE]/15 text-xs text-[#E4EBFE] font-mono">
         <div className="flex items-center gap-2">
           <Search className="w-3.5 h-3.5 text-[#C7FC02]" />
-          <span>
-            {searchQuery ? `${searchResults.length} matches found` : 'Search documentation...'}
-          </span>
+          <span>{searchQuery ? `${results.length} matches` : 'Type to search investigation...'}</span>
         </div>
         {onClose && (
-          <button 
-            onClick={onClose}
-            className="p-1 hover:text-[#C7FC02] transition-colors rounded"
-          >
+          <button onClick={onClose} className="p-1 hover:text-[#C7FC02] transition-colors">
             <X className="w-3.5 h-3.5" />
           </button>
         )}
       </div>
 
       <div className="overflow-y-auto p-2 space-y-1">
-        {searchResults.length > 0 ? (
-          searchResults.map((res, idx) => {
+        {results.length > 0 ? (
+          results.map((res, idx) => {
             const Icon = res.icon;
             return (
               <button
                 key={idx}
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
                   onSelectSection(res.sectionId);
                   if (onClose) onClose();
                 }}
-                className="w-full text-left p-3 rounded-lg hover:bg-[#012EA8] border border-transparent hover:border-[#C7FC02]/40 transition-colors flex items-start gap-3 group"
+                className="w-full text-left p-2.5 rounded-lg hover:bg-[#012EA8] border border-transparent hover:border-[#C7FC02]/40 transition-colors flex items-start gap-2.5 group"
               >
-                <div className="p-2 rounded bg-[#012EA8] text-[#C7FC02] border border-[#FEFDFE]/15">
-                  <Icon className="w-4 h-4" />
-                </div>
+                <Icon className="w-4 h-4 text-[#C7FC02] mt-0.5 flex-shrink-0" />
                 <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between">
-                    <h5 className="text-xs font-semibold font-display text-[#FEFDFE] transition-colors truncate">
-                      {res.title}
-                    </h5>
-                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#012EA8] text-[#C7FC02] ml-2 flex-shrink-0">
-                      {res.sectionId}
-                    </span>
-                  </div>
-                  <p className="text-xs text-[#E4EBFE] mt-1 line-clamp-2 font-mono">
-                    {res.snippet}
-                  </p>
+                  <div className="text-xs font-semibold font-display text-[#FEFDFE] truncate">{res.title}</div>
+                  <div className="text-[11px] text-[#B2C6FA] font-mono truncate">{res.snippet}</div>
                 </div>
-                <ArrowRight className="w-3.5 h-3.5 text-[#C7FC02] opacity-0 group-hover:opacity-100 transition-opacity self-center" />
+                <ArrowRight className="w-3.5 h-3.5 text-[#C7FC02] opacity-0 group-hover:opacity-100 self-center" />
               </button>
             );
           })
         ) : (
-          <div className="p-6 text-center text-xs text-[#E4EBFE] font-mono">
-            {searchQuery.length < 2 ? (
-              <span>Type at least 2 characters to search across all sections</span>
-            ) : (
-              <span>No documentation sections matched "{searchQuery}"</span>
-            )}
+          <div className="p-5 text-center text-xs text-[#E4EBFE] font-mono">
+            {searchQuery.length < 2 ? 'Type at least 2 characters...' : `No matches for "${searchQuery}"`}
           </div>
         )}
       </div>

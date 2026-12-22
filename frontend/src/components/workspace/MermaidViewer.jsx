@@ -23,7 +23,7 @@ export default function MermaidViewer({ chart }) {
         secondaryColor: '#012EA8',
         tertiaryColor: '#012487'
       },
-      securityLevel: 'loose',
+      securityLevel: 'strict',
     });
 
     if (!chart) return;

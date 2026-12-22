@@ -1,5 +1,4 @@
 @import './styles/tokens.css';
-@import 'lenis/dist/lenis.css';
 
 @tailwind base;
 @tailwind components;
@@ -59,7 +58,6 @@
 @layer components {
   /* Input Utility Class - Deep Cobalt Well & Crisp Foreground */
   .ocean-input {
-    background-color: #061325 !important;
     background-color: #012487 !important;
     color: #f8fafc !important;
     -webkit-text-fill-color: #f8fafc !important;
