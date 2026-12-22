@@ -1,201 +1,338 @@
-import os
-import shutil
-import zipfile
-import json
 import asyncio
-import uuid
-from typing import Dict, List, Optional, AsyncGenerator
+import json
+import os
+import zipfile
+from collections import OrderedDict
 from datetime import datetime, timezone
+from pathlib import Path
+from typing import AsyncGenerator, Dict, List, Optional
+
 from config import settings
-from engine.models import DocumentationPayload, JobStatusResponse
-from engine.analyzer import clone_repository, scan_repository, detect_framework, extract_code_context
-from engine.generator import generate_documentation, verify_gemini_availability
+from engine.agent import run_investigation_agent
+from engine.github_pr import build_pr_body, build_pr_title, create_pull_request
+from engine.java_index import index_java_project
+from engine.models import InvestigationReport, PullRequestResult, ToolTraceEvent
+from engine.repo import (
+    clone_repository,
+    get_changed_files_map,
+    safe_rmtree,
+    scan_repository,
+    validate_repo_url,
+)
+
+MAX_IN_MEMORY_JOBS = 50
+TERMINAL_STATES = {"COMPLETED", "FAILED"}
+
 
 class JobManager:
-    def __init__(self):
-        self.jobs: Dict[str, Dict] = {}
+    def __init__(self, jobs_dir: Optional[str | Path] = None, cache_dir: Optional[str | Path] = None):
+        self.jobs_dir = Path(jobs_dir or settings.jobs_dir)
+        self.cache_dir = Path(cache_dir or settings.cache_dir)
+        self.jobs_dir.mkdir(parents=True, exist_ok=True)
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+
+        self.jobs: "OrderedDict[str, Dict]" = OrderedDict()
         self.subscribers: Dict[str, List[asyncio.Queue]] = {}
-        os.makedirs(settings.jobs_dir, exist_ok=True)
+
+    def _job_dir(self, job_id: str) -> Path:
+        return self.jobs_dir / job_id
+
+    def _result_file(self, job_id: str) -> Path:
+        return self._job_dir(job_id) / "result.json"
+
+    def _changed_files_path(self, job_id: str) -> Path:
+        return self._job_dir(job_id) / "changed_files.json"
+
+    def _cache_job(self, job_id: str, data: Dict) -> None:
+        self.jobs[job_id] = data
+        self.jobs.move_to_end(job_id)
+        while len(self.jobs) > MAX_IN_MEMORY_JOBS:
+            self.jobs.popitem(last=False)
+
+    def _persist_job(self, job_id: str, data: Dict) -> None:
+        jdir = self._job_dir(job_id)
+        jdir.mkdir(parents=True, exist_ok=True)
+        self._result_file(job_id).write_text(json.dumps(data, indent=2), encoding="utf-8")
 
     def get_job(self, job_id: str) -> Optional[Dict]:
-        return self.jobs.get(job_id)
+        if job_id in self.jobs:
+            return self.jobs[job_id]
+        rfile = self._result_file(job_id)
+        if rfile.is_file():
+            try:
+                data = json.loads(rfile.read_text(encoding="utf-8"))
+                self._cache_job(job_id, data)
+                return data
+            except (OSError, json.JSONDecodeError):
+                return None
+        return None
 
-    async def broadcast_event(self, job_id: str, status: str, message: str, progress: int, docs: Optional[DocumentationPayload] = None, download_url: Optional[str] = None, error: Optional[str] = None):
+    async def broadcast_event(
+        self,
+        job_id: str,
+        status: str,
+        message: str,
+        progress: int,
+        report: Optional[InvestigationReport] = None,
+        download_url: Optional[str] = None,
+        error: Optional[str] = None,
+        trace_event: Optional[ToolTraceEvent] = None,
+        pr_preview: Optional[Dict] = None,
+    ) -> None:
+        existing = self.jobs.get(job_id, {})
+        tool_trace = list(existing.get("tool_trace", []))
+        if trace_event is not None:
+            tool_trace.append(trace_event.model_dump())
+        elif report is not None:
+            tool_trace = [t.model_dump() for t in report.tool_trace]
+
         job_data = {
             "job_id": job_id,
             "status": status,
             "message": message,
             "progress": progress,
-            "download_url": download_url,
-            "docs": docs.model_dump() if docs else (self.jobs.get(job_id, {}).get("docs")),
+            "download_url": download_url if download_url is not None else existing.get("download_url"),
+            "report": report.model_dump() if report is not None else existing.get("report"),
+            "tool_trace": tool_trace,
+            "pr_preview": pr_preview if pr_preview is not None else existing.get("pr_preview"),
             "error": error,
-            "updated_at": datetime.now(timezone.utc).isoformat()
+            "updated_at": datetime.now(timezone.utc).isoformat(),
         }
-        self.jobs[job_id] = job_data
+        self._cache_job(job_id, job_data)
 
-        queues = self.subscribers.get(job_id, [])
-        for q in queues:
+        if status in TERMINAL_STATES:
+            self._persist_job(job_id, job_data)
+
+        for q in list(self.subscribers.get(job_id, [])):
             await q.put(job_data)
 
     async def subscribe(self, job_id: str) -> AsyncGenerator[str, None]:
-        queue = asyncio.Queue()
-        if job_id not in self.subscribers:
-            self.subscribers[job_id] = []
-        self.subscribers[job_id].append(queue)
-
-        # Emit current status immediately if available
-        if job_id in self.jobs:
-            yield f"data: {json.dumps(self.jobs[job_id])}\n\n"
+        queue: asyncio.Queue = asyncio.Queue()
+        self.subscribers.setdefault(job_id, []).append(queue)
 
         try:
+            current = self.get_job(job_id)
+            if current is not None:
+                yield f"data: {json.dumps(current)}\n\n"
+                if current.get("status") in TERMINAL_STATES:
+                    return
+
             while True:
-                data = await queue.get()
+                try:
+                    data = await asyncio.wait_for(queue.get(), timeout=15.0)
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+                    continue
                 yield f"data: {json.dumps(data)}\n\n"
-                if data.get("status") in ["COMPLETED", "FAILED"]:
-                    break
+                if data.get("status") in TERMINAL_STATES:
+                    return
         finally:
-            if job_id in self.subscribers and queue in self.subscribers[job_id]:
-                self.subscribers[job_id].remove(queue)
+            subs = self.subscribers.get(job_id)
+            if subs and queue in subs:
+                subs.remove(queue)
+            if subs == []:
+                self.subscribers.pop(job_id, None)
 
-    async def process_job(self, job_id: str, repo_url: str, depth: str, custom_api_key: Optional[str] = None):
-        job_dir = os.path.join(settings.jobs_dir, job_id)
-        repo_dir = os.path.join(job_dir, "repo")
-        docs_dir = os.path.join(job_dir, "docs")
-        zip_path = os.path.join(job_dir, f"{job_id}_docs.zip")
+    def _package_bundle(self, job_id: str, report: InvestigationReport) -> Path:
+        jdir = self._job_dir(job_id)
+        out_dir = jdir / "bundle"
+        safe_rmtree(out_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
 
-        os.makedirs(job_dir, exist_ok=True)
+        (out_dir / "REPORT.md").write_text(
+            f"{report.overview}\n\n---\n\n{report.failure_analysis}\n",
+            encoding="utf-8",
+        )
+        (out_dir / "ARCHITECTURE.md").write_text(
+            f"{report.architecture}\n\n```mermaid\n{report.mermaid_diagram}\n```\n",
+            encoding="utf-8",
+        )
+        if report.git_diff:
+            (out_dir / "changes.patch").write_text(report.git_diff, encoding="utf-8")
+        (out_dir / "report.json").write_text(report.model_dump_json(indent=2), encoding="utf-8")
+
+        for tf in report.generated_tests:
+            test_dest = out_dir / "generated_tests" / Path(tf.path).name
+            test_dest.parent.mkdir(parents=True, exist_ok=True)
+            test_dest.write_text(tf.content, encoding="utf-8")
+
+        zip_path = jdir / f"{job_id}_investigation.zip"
+        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+            for root, _, files in os.walk(out_dir):
+                for fname in sorted(files):
+                    fpath = Path(root) / fname
+                    zf.write(fpath, fpath.relative_to(out_dir).as_posix())
+        return zip_path
+
+    async def process_job(
+        self,
+        job_id: str,
+        repo_url: str,
+        custom_api_key: Optional[str] = None,
+        github_token: Optional[str] = None,
+        auto_create_pr: bool = False,
+        max_steps: Optional[int] = None,
+    ) -> None:
+        jdir = self._job_dir(job_id)
+        repo_dir = jdir / "repo"
+        jdir.mkdir(parents=True, exist_ok=True)
+        loop = asyncio.get_running_loop()
 
         try:
-            # 1. Cloning
-            await self.broadcast_event(job_id, "CLONING", "Connecting to GitHub & cloning repository...", 15)
-            await asyncio.to_thread(clone_repository, repo_url, repo_dir)
-            await asyncio.sleep(0.4)
+            _, repo_name, normalized_url, is_demo = validate_repo_url(repo_url)
 
-            # 2. Analyzing
-            await self.broadcast_event(job_id, "ANALYZING", "Scanning files, frameworks, and architecture...", 35)
-            file_list, total_files, total_lines, lang_counts = await asyncio.to_thread(scan_repository, repo_dir)
-            framework, languages = await asyncio.to_thread(detect_framework, repo_dir)
-            code_context = await asyncio.to_thread(extract_code_context, repo_dir)
-            await asyncio.sleep(0.4)
+            # 1. Clone repository
+            await self.broadcast_event(
+                job_id,
+                "CLONING",
+                "Loading demo Java shop repository..." if is_demo else f"Cloning {normalized_url}...",
+                12,
+            )
+            await asyncio.to_thread(clone_repository, normalized_url, repo_dir, settings.clone_timeout_sec)
 
-            repo_name = repo_url.rstrip("/").split("/")[-1].replace(".git", "")
+            # 2. Scan & index Java classes + dependencies
+            await self.broadcast_event(job_id, "INDEXING", "Parsing Java classes, methods, and dependencies...", 28)
+            file_list, total_files, total_lines, languages = await asyncio.to_thread(
+                scan_repository, repo_dir, settings.max_repo_files, settings.max_repo_lines
+            )
+            java_index = await asyncio.to_thread(index_java_project, repo_dir, repo_name, file_list)
 
-            # 3. Synthesizing
-            effective_key = (custom_api_key or settings.gemini_api_key or "").strip()
-            model_name = settings.gemini_model or "gemini-3.8-flash"
-            if "gemini-2.5" in model_name or "gemini-1.5" in model_name:
-                model_name = "gemini-3.8-flash"
+            # 3. Run autonomous investigation agent (streams live tool trace over SSE)
+            await self.broadcast_event(
+                job_id,
+                "INVESTIGATING",
+                f"Investigating {len(java_index.classes)} Java classes ({java_index.build_tool})...",
+                40,
+            )
 
-            if effective_key and effective_key != "placeholder":
-                is_available, status_msg, err_code = await asyncio.to_thread(
-                    verify_gemini_availability, effective_key, model_name
-                )
-                if not is_available:
-                    if err_code == "503_UNAVAILABLE":
-                        progress_msg = "Gemini service temporarily unavailable (503 high demand spike). Using structural heuristic preview..."
-                    elif err_code == "INVALID_KEY":
-                        progress_msg = "Gemini API key invalid or unauthorized. Using structural heuristic preview..."
-                    else:
-                        progress_msg = f"Gemini unavailable ({err_code or 'check failed'}). Using structural heuristic preview..."
-                    await self.broadcast_event(job_id, "SYNTHESIZING", progress_msg, 65)
-                else:
-                    await self.broadcast_event(
-                        job_id,
-                        "SYNTHESIZING",
-                        f"Generating multi-module documentation with Gemini ({framework})...",
-                        65
-                    )
-            else:
-                await self.broadcast_event(
-                    job_id,
-                    "SYNTHESIZING",
-                    f"Generating structural heuristic preview ({framework})...",
-                    65
+            def _on_agent_event(stage: str, msg: str, prog: int, evt: Optional[ToolTraceEvent]) -> None:
+                asyncio.run_coroutine_threadsafe(
+                    self.broadcast_event(job_id, stage, msg, prog, trace_event=evt),
+                    loop,
                 )
 
-            docs = await asyncio.to_thread(
-                generate_documentation,
+            report = await asyncio.to_thread(
+                run_investigation_agent,
+                repo_dir=repo_dir,
                 repo_name=repo_name,
-                repo_url=repo_url,
-                framework=framework,
-                languages=languages,
+                repo_url=normalized_url,
+                is_demo=is_demo,
+                file_tree=file_list,
                 total_files=total_files,
                 total_lines=total_lines,
-                file_tree=file_list,
-                code_context=code_context,
-                depth=depth,
-                custom_api_key=custom_api_key
+                languages=languages,
+                java_index=java_index,
+                cache_dir=self.cache_dir,
+                api_key=custom_api_key,
+                max_steps=max_steps,
+                on_event=_on_agent_event,
             )
-            await asyncio.sleep(0.4)
 
-            # 4. Packaging
-            await self.broadcast_event(job_id, "PACKAGING", "Assembling documentation files and ZIP archive...", 85, docs=docs)
-            os.makedirs(docs_dir, exist_ok=True)
+            # Capture modified/generated files map for on-demand PR creation before cleanup
+            changed_files = await asyncio.to_thread(get_changed_files_map, repo_dir)
+            self._changed_files_path(job_id).write_text(json.dumps(changed_files, indent=2), encoding="utf-8")
 
-            with open(os.path.join(docs_dir, "README.md"), "w", encoding="utf-8") as f:
-                f.write(docs.overview)
-            with open(os.path.join(docs_dir, "ARCHITECTURE.md"), "w", encoding="utf-8") as f:
-                f.write(docs.architecture + "\n\n```mermaid\n" + docs.mermaid_diagram + "\n```\n")
-            with open(os.path.join(docs_dir, "API_REFERENCE.md"), "w", encoding="utf-8") as f:
-                f.write(docs.api_reference)
-            with open(os.path.join(docs_dir, "GETTING_STARTED.md"), "w", encoding="utf-8") as f:
-                f.write(docs.getting_started)
-            with open(os.path.join(docs_dir, "docs.json"), "w", encoding="utf-8") as f:
-                json.dump(docs.model_dump(), f, indent=2)
+            pr_preview = {
+                "can_create_live_pr": (not is_demo) and bool(changed_files),
+                "branch_name": f"auto-investigator/fix-{job_id[:8]}",
+                "title": build_pr_title(report),
+                "body": build_pr_body(report),
+                "files": sorted(changed_files.keys()),
+            }
 
-            # Create Zip
-            with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zipf:
-                for root, _, files in os.walk(docs_dir):
-                    for file in files:
-                        file_path = os.path.join(root, file)
-                        arcname = os.path.relpath(file_path, docs_dir)
-                        zipf.write(file_path, arcname)
-
-            download_url = f"/api/job/{job_id}/download"
-
-            # Optional S3 Upload if configured
-            if settings.aws_access_key_id != "placeholder" and settings.aws_secret_access_key != "placeholder":
+            # Optional autonomous PR creation if explicitly requested with a GitHub token
+            effective_gh_token = (github_token or settings.github_token or "").strip()
+            if auto_create_pr and not is_demo and changed_files and effective_gh_token:
+                await self.broadcast_event(job_id, "VERIFYING", "Opening GitHub Pull Request...", 92, report=report)
                 try:
-                    import boto3
-                    s3_client = boto3.client(
-                        's3',
-                        aws_access_key_id=settings.aws_access_key_id,
-                        aws_secret_access_key=settings.aws_secret_access_key,
-                        region_name=settings.aws_region
+                    pr_res = await create_pull_request(
+                        repo_url=normalized_url,
+                        github_token=effective_gh_token,
+                        changed_files=changed_files,
+                        title=pr_preview["title"],
+                        body=pr_preview["body"],
+                        branch_name=pr_preview["branch_name"],
                     )
-                    object_name = f"{job_id}/documentation.zip"
-                    s3_client.upload_file(zip_path, settings.s3_bucket_name, object_name)
-                    s3_url = s3_client.generate_presigned_url(
-                        'get_object',
-                        Params={'Bucket': settings.s3_bucket_name, 'Key': object_name},
-                        ExpiresIn=86400
+                    report.pull_request = pr_res
+                except Exception as pr_exc:
+                    report.llm_warning = (
+                        f"{report.llm_warning} | Auto-PR failed: {pr_exc}"
+                        if report.llm_warning
+                        else f"Auto-PR failed: {pr_exc}"
                     )
-                    download_url = s3_url
-                except Exception:
-                    pass # Fallback remains direct local download url
 
-            # 5. Completed
-            await asyncio.sleep(0.35)
+            # 4. Package downloadable bundle
+            await self.broadcast_event(
+                job_id,
+                "VERIFYING",
+                "Packaging investigation report, tests, and patch bundle...",
+                95,
+                report=report,
+                pr_preview=pr_preview,
+            )
+            await asyncio.to_thread(self._package_bundle, job_id, report)
+
             await self.broadcast_event(
                 job_id,
                 "COMPLETED",
-                "Documentation successfully generated!",
+                "Investigation complete!",
                 100,
-                docs=docs,
-                download_url=download_url
+                report=report,
+                download_url=f"/api/job/{job_id}/download",
+                pr_preview=pr_preview,
             )
-
-        except Exception as e:
+        except Exception as exc:
             await self.broadcast_event(
                 job_id,
                 "FAILED",
-                f"Generation failed: {str(e)}",
+                f"Investigation failed: {exc}",
                 0,
-                error=str(e)
+                error=str(exc),
             )
         finally:
-            # Clean up cloned repo directory to save disk space
-            if os.path.exists(repo_dir):
-                shutil.rmtree(repo_dir, ignore_errors=True)
+            await asyncio.to_thread(safe_rmtree, repo_dir)
+
+    async def create_pr_for_job(
+        self,
+        job_id: str,
+        github_token: Optional[str] = None,
+        title: Optional[str] = None,
+        body: Optional[str] = None,
+        include_tests: bool = True,
+        transport=None,
+    ) -> PullRequestResult:
+        job = self.get_job(job_id)
+        if not job or not job.get("report"):
+            raise KeyError("Completed investigation job not found.")
+
+        report = InvestigationReport.model_validate(job["report"])
+        cf_path = self._changed_files_path(job_id)
+        if not cf_path.is_file():
+            raise ValueError("No proposed file changes found for this job.")
+
+        changed_files: Dict[str, str] = json.loads(cf_path.read_text(encoding="utf-8"))
+        if not include_tests:
+            test_paths = {tf.path for tf in report.generated_tests}
+            changed_files = {k: v for k, v in changed_files.items() if k not in test_paths}
+
+        token = (github_token or settings.github_token or "").strip()
+        branch_name = f"auto-investigator/fix-{job_id[:8]}"
+        pr_res = await create_pull_request(
+            repo_url=report.repo_url,
+            github_token=token,
+            changed_files=changed_files,
+            title=(title or build_pr_title(report)).strip(),
+            body=(body or build_pr_body(report)).strip(),
+            branch_name=branch_name,
+            transport=transport,
+        )
+
+        # Persist updated PR link onto the job record
+        report.pull_request = pr_res
+        job["report"] = report.model_dump()
+        self._cache_job(job_id, job)
+        self._persist_job(job_id, job)
+        return pr_res
+
 
 job_manager = JobManager()
