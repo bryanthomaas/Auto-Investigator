@@ -12,65 +12,59 @@ import {
 export default function DocsSidebar({ activeSection, onSelectSection, report }) {
   const navItems = [
     { id: 'overview', label: 'Overview', icon: Compass },
-    { id: 'classes', label: 'Java Classes & Graph', icon: Workflow, count: report?.java_index?.classes?.length },
-    { id: 'bugs', label: 'Bugs Identified', icon: Bug, count: report?.bugs?.length },
-    { id: 'tests', label: 'Tests & Failures', icon: FlaskConical, count: report?.test_runs?.length },
-    { id: 'changes', label: 'Changes & Pull Request', icon: GitPullRequest, count: report?.proposed_changes?.length },
-    { id: 'trace', label: 'Agent Tool Trace', icon: Terminal, count: report?.tool_trace?.length },
-    { id: 'file_tree', label: 'Repository Files', icon: FileCode2, count: report?.file_tree?.length },
+    { id: 'classes', label: 'Java classes', icon: Workflow, count: report?.java_index?.classes?.length },
+    { id: 'bugs', label: 'Bugs identified', icon: Bug, count: report?.bugs?.length },
+    { id: 'tests', label: 'Tests & execution', icon: FlaskConical, count: report?.test_runs?.length },
+    { id: 'changes', label: 'Changes & PR', icon: GitPullRequest, count: report?.proposed_changes?.length },
+    { id: 'trace', label: 'Tool trace', icon: Terminal, count: report?.tool_trace?.length },
+    { id: 'file_tree', label: 'Files', icon: FileCode2, count: report?.file_tree?.length },
   ];
 
   return (
-    <aside className="w-64 flex-shrink-0 surface-chrome border-r border-[#FEFDFE]/15 flex flex-col h-full overflow-y-auto">
-      <div className="px-4 py-3.5 border-b border-[#FEFDFE]/15">
-        <span className="type-code uppercase tracking-wider text-[#B2C6FA]">Investigation</span>
-      </div>
+    <aside className="w-[248px] flex-shrink-0 bg-[#F7F7F8] border-r border-[rgba(23,23,23,0.08)] flex flex-col h-full overflow-y-auto">
+      <div className="px-4 pt-5 pb-2 text-[12px] font-medium text-[#737373]">Navigation</div>
 
-      <nav className="p-2.5 space-y-1">
+      <nav className="px-2.5 space-y-0.5">
         {navItems.map((item) => {
           const Icon = item.icon;
           const isActive = activeSection === item.id;
-
           return (
             <button
               key={item.id}
               onClick={() => onSelectSection(item.id)}
-              className={`pressable w-full flex items-center justify-between px-3 py-2.5 rounded-[var(--radius-control)] type-ui ${
+              className={`pressable w-full h-9 px-3 rounded-[8px] flex items-center justify-between text-[14px] transition-colors ${
                 isActive
-                  ? 'bg-[#C7FC02] text-[#011650] font-semibold'
-                  : 'text-[#E4EBFE] hover:text-[#FEFDFE] hover:bg-[#012EA8] font-medium'
+                  ? 'bg-[#FFFFFF] text-[#171717] font-medium border border-[rgba(23,23,23,0.1)] shadow-card'
+                  : 'text-[#525252] hover:text-[#171717] hover:bg-[#EFEFF1] font-normal border border-transparent'
               }`}
             >
               <div className="flex items-center gap-2.5 min-w-0">
-                <Icon className={`w-4 h-4 flex-shrink-0 ${isActive ? 'text-[#011650]' : 'text-[#C7FC02]'}`} />
+                <Icon
+                  className={`w-4 h-4 flex-shrink-0 ${isActive ? 'text-[#2563EB]' : 'text-[#737373]'}`}
+                  strokeWidth={1.5}
+                />
                 <span className="truncate">{item.label}</span>
               </div>
               {item.count !== undefined && (
-                <span
-                  className={`type-code px-1.5 py-0.5 rounded ${
-                    isActive ? 'bg-[#011650]/15 text-[#011650] font-semibold' : 'text-[#B2C6FA]'
-                  }`}
-                >
-                  {item.count}
-                </span>
+                <span className="text-[12px] font-mono text-[#737373] tabular">{item.count}</span>
               )}
             </button>
           );
         })}
       </nav>
 
-      <div className="mt-auto p-4 border-t border-[#FEFDFE]/15 type-code text-[#E4EBFE] space-y-1.5">
+      <div className="mt-auto p-4 border-t border-[rgba(23,23,23,0.08)] space-y-2 text-[12px] font-mono">
         <div className="flex justify-between gap-2">
-          <span className="text-[#B2C6FA]">Build</span>
-          <span className="text-[#C7FC02] font-semibold">{report?.java_index?.build_tool || 'unknown'}</span>
+          <span className="text-[#737373]">Build</span>
+          <span className="text-[#171717] font-medium">{report?.java_index?.build_tool || 'unknown'}</span>
         </div>
         <div className="flex justify-between gap-2">
-          <span className="text-[#B2C6FA]">Files</span>
-          <span className="text-[#FEFDFE]">{report?.total_files || 0}</span>
+          <span className="text-[#737373]">Files</span>
+          <span className="text-[#171717] tabular">{report?.total_files || 0}</span>
         </div>
         <div className="flex justify-between gap-2">
-          <span className="text-[#B2C6FA]">Lines</span>
-          <span className="text-[#FEFDFE]">{report?.total_lines?.toLocaleString() || 0}</span>
+          <span className="text-[#737373]">Lines</span>
+          <span className="text-[#171717] tabular">{report?.total_lines?.toLocaleString() || 0}</span>
         </div>
       </div>
     </aside>

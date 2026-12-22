@@ -1,76 +1,40 @@
-/* Unified Design System Tokens
- * Palette: Ultramarine Cobalt (#013CD3), Ivory Foreground (#FEFDFE), Volt Accent (#C7FC02)
- * Typography: Fraunces (Display) + Familjen Grotesk (UI/Body) + JetBrains Mono (Code/Metrics)
- * Motion: Emil Kowalski / Apple Fluid Interface curves & durations
- */
+/* Light Editorial Paper Design Tokens (unslop Light Graphite ramp) */
 
 :root {
-  /* 1. Ultramarine Cobalt Surface Ramp */
-  --ocean-abyss: 1 60 211;          /* #013CD3 - Base canvas */
-  --ocean-trench: 1 46 168;         /* #012EA8 - Elevated card */
-  --ocean-deep: 1 36 135;           /* #012487 - Chrome, inputs, code wells */
-  --ocean-surface: 1 52 186;        /* #0134BA - Hover surface */
-  --ocean-card: 1 44 162;           /* #012CA2 - Secondary panel */
-  --ocean-card-hover: 2 54 194;     /* #0236C2 - Interactive hover */
+  /* Surfaces */
+  --bg-canvas: #FAFAFA;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #F4F4F5;
+  --bg-sidebar: #F7F7F8;
 
-  /* 2. Volt Accent & Legacy Aliases */
-  --royal-blue: 1 60 211;
-  --royal-blue-light: 199 252 2;
-  --ocean-cyan: 199 252 2;
-  --cerulean-vibrant: 1 60 211;
-  --cerulean-light: 199 252 2;
-  --volt: #C7FC02;
-  --volt-hover: #D4FF33;
-  --ink-on-volt: #011650;
+  /* Ink Roles (3 roles only) */
+  --text-primary: #171717;
+  --text-secondary: #525252;
+  --text-muted: #737373;
 
-  /* 3. Foreground Text Roles */
-  --silver-bright: 254 253 254;     /* #FEFDFE - Primary ink */
-  --silver-base: 228 235 254;       /* #E4EBFE - Body copy */
-  --silver-muted: 178 198 250;      /* #B2C6FA - Secondary metadata */
-  --silver-shine: 254 253 254;
-  --silver-dark: 1 22 80;
+  /* Hairlines */
+  --border-hairline: rgba(23, 23, 23, 0.08);
+  --border-strong: rgba(23, 23, 23, 0.16);
 
-  /* 4. Status Accents */
-  --status-success: 199 252 2;
-  --status-warning: 251 191 36;
-  --status-error: 255 107 107;
+  /* Single Accent + Restrained Semantics */
+  --accent: #2563EB;
+  --accent-soft: rgba(37, 99, 235, 0.08);
+  --positive: #16A34A;
+  --positive-soft: #F0FDF4;
+  --negative: #DC2626;
+  --negative-soft: #FEF2F2;
+  --warning: #D97706;
+  --warning-soft: #FFFBEB;
 
-  /* 5. Hairlines & Glows */
-  --hairline: rgba(254, 253, 254, 0.16);
-  --hairline-strong: rgba(254, 253, 254, 0.26);
-  --hairline-volt: rgba(199, 252, 2, 0.55);
-  --ocean-card-border: var(--hairline);
-  --ocean-card-glow: rgba(199, 252, 2, 0.14);
-  --royal-blue-glow: rgba(199, 252, 2, 0.22);
-  --royal-blue-tint: rgba(254, 253, 254, 0.08);
-  --cerulean-glow: rgba(199, 252, 2, 0.18);
-  --cerulean-tint: rgba(199, 252, 2, 0.12);
-  --silver-border: var(--hairline);
-  --silver-hairline: rgba(254, 253, 254, 0.12);
-  --silver-glow: rgba(254, 253, 254, 0.05);
+  /* Radii (nested scale) */
+  --radius-tag: 6px;
+  --radius-control: 8px;
+  --radius-card: 12px;
+  --radius-panel: 16px;
 
-  /* 6. Unified Radius Scale */
-  --radius-card: 14px;
-  --radius-control: 10px;
-  --radius-chip: 8px;
-  --radius-pill: 9999px;
-
-  /* 7. Unified Type Scale (size-specific tracking & inverse leading) */
-  --font-display: 'Fraunces', Georgia, serif;
-  --font-sans: 'Familjen Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-
-  --text-display-size: clamp(2.25rem, 4.4vw, 3.5rem);
-  --text-section-size: clamp(1.375rem, 2vw, 1.75rem);
-  --text-card-size: 1.0625rem;
-  --text-body-size: 0.9375rem;
-  --text-ui-size: 0.8125rem;
-  --text-code-size: 0.75rem;
-
-  /* 8. Motion Curves & Durations */
-  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
-  --dur-press: 120ms;
-  --dur-ui: 180ms;
-  --dur-enter: 280ms;
+  /* Motion (single easing curve across entire app) */
+  --ease-ui: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 140ms;
+  --dur-med: 200ms;
+  --dur-enter: 320ms;
 }
