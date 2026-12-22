@@ -15,6 +15,7 @@ if str(BACKEND_DIR) not in sys.path:
 from engine.agent import run_investigation_agent
 from engine.github_pr import build_pr_body, build_pr_title, create_pull_request
 from engine.java_index import index_java_project, run_static_bug_scan
+from engine.runner import extract_missing_packages, sanitize_output
 from engine.repo import (
     DEMO_REPO_URL,
     clone_repository,
@@ -339,3 +340,18 @@ def test_github_pr_client_fork_branch_commit_and_open_pr():
     assert pr.pr_url == "https://github.com/upstream/java-app/pull/42"
     assert ("POST", "/repos/upstream/java-app/forks") in recorded_calls
     assert ("POST", "/repos/upstream/java-app/pulls") in recorded_calls
+
+
+def test_runner_sanitizes_device_paths_and_detects_missing_deps(tmp_path: Path):
+    fake_repo = tmp_path / "jobs_data" / "job-123" / "repo"
+    raw = (
+        f"{fake_repo}\\src\\test\\java\\org\\apache\\FooTest.java:22: "
+        "error: package org.openjdk.jmh.annotations does not exist\n"
+        f"{fake_repo}/src/test/java/org/apache/BarTest.java:8: "
+        "error: package org.hamcrest does not exist"
+    )
+    cleaned = sanitize_output(raw, fake_repo)
+    assert str(fake_repo) not in cleaned
+    assert "src/test/java/org/apache/FooTest.java:22" in cleaned
+    missing = extract_missing_packages(cleaned)
+    assert missing == ["org.hamcrest", "org.openjdk.jmh.annotations"]

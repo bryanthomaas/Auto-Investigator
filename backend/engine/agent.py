@@ -378,6 +378,8 @@ class AgentToolbox:
             "runner": res.runner,
             "compiled": res.compiled,
             "compile_errors": res.compile_errors[:2000],
+            "missing_dependencies": res.missing_dependencies,
+            "environment_note": res.environment_note,
             "passed": res.passed,
             "failed": res.failed,
             "errors": res.errors,
@@ -841,8 +843,14 @@ def run_investigation_agent(
         )
 
     # Deterministic fallback when no Gemini key is provided OR if Gemini errored before generating tests/fixes
+    baseline_missing_deps = bool(
+        toolbox.test_runs
+        and not toolbox.test_runs[0].compiled
+        and toolbox.test_runs[0].missing_dependencies
+    )
+
     if not ai_result and java_index.build_tool != "non-java":
-        if not toolbox.generated_tests:
+        if not toolbox.generated_tests and not baseline_missing_deps:
             gen = _build_demo_or_static_tests(root, java_index, is_demo=is_demo)
             if gen:
                 tpath, tclass, tpurpose, tcontent = gen
@@ -852,7 +860,6 @@ def run_investigation_agent(
                 )
                 after_gen = toolbox.execute("run_tests", {"stage": "after_generated_tests"})
                 if not after_gen.get("compiled"):
-                    # Keep working tree clean if generic static smoke test didn't compile against complex third-party classpath
                     try:
                         safe_resolve(root, tpath).unlink(missing_ok=True)
                     except Exception:
@@ -862,9 +869,8 @@ def run_investigation_agent(
         if not toolbox.proposed_changes:
             _apply_safe_static_fixes(toolbox, root, java_index, is_demo=is_demo)
 
-        if toolbox.proposed_changes:
+        if toolbox.proposed_changes and not baseline_missing_deps:
             after_fix = toolbox.execute("run_tests", {"stage": "after_fix"})
-            # Safety invariant: if a static fix broke compilation, revert cleanly
             if not after_fix.get("compiled"):
                 for p in list(toolbox.proposed_changes.keys()):
                     subprocess.run(["git", "checkout", "--", p], cwd=str(root), capture_output=True, timeout=15)
@@ -960,12 +966,12 @@ def run_investigation_agent(
     prod_count = sum(1 for c in java_index.classes if not c.is_test)
     test_count = sum(1 for c in java_index.classes if c.is_test)
     overview_md = (
-        f"# {repo_name} — Investigation Report\n\n"
-        f"- **Stack:** `{framework_label}` ({total_files} files, {total_lines:,} lines)\n"
-        f"- **Java Classes Indexed:** **{prod_count}** production classes, **{test_count}** test classes, **{len(java_index.dependency_edges)}** internal dependency edges\n"
-        f"- **Potential Bugs Found:** **{len(static_bugs)}**\n"
-        f"- **JUnit 5 Tests Generated:** **{len(toolbox.generated_tests)}** file(s)\n"
-        f"- **Proposed Code Patches:** **{len(toolbox.proposed_changes)}** file(s)"
+        f"Indexed **{prod_count}** production classes and **{test_count}** test classes across "
+        f"**{total_files}** files ({total_lines:,} lines) using `{framework_label}` with "
+        f"**{len(java_index.dependency_edges)}** internal dependency edges.\n\n"
+        f"- **Potential bugs identified:** {len(static_bugs)}\n"
+        f"- **JUnit 5 test files generated:** {len(toolbox.generated_tests)}\n"
+        f"- **Proposed code patches:** {len(toolbox.proposed_changes)}"
         + (" (verified passing)" if latest_green and toolbox.proposed_changes else "")
     )
     arch_md = (

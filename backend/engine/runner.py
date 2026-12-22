@@ -19,6 +19,30 @@ JUNIT_JAR_URL = (
     "junit-platform-console-standalone-1.11.4.jar"
 )
 MAX_RAW_OUTPUT = 12_000
+MISSING_PKG_RE = re.compile(r"error:\s+package\s+([A-Za-z0-9_.]+)\s+does not exist")
+
+
+def sanitize_output(text: str, repo_dir: Path, extra_roots: Tuple[Path, ...] = ()) -> str:
+    """Strip local disk paths (e.g. C:\\Users\\...) so only clean repo-relative paths appear."""
+    if not text:
+        return ""
+    cleaned = text
+    roots = [repo_dir, repo_dir.resolve(), *extra_roots]
+    for root in roots:
+        for variant in (str(root), root.as_posix()):
+            if not variant:
+                continue
+            pattern = re.compile(re.escape(variant) + r"[/\\]?", re.IGNORECASE)
+            cleaned = pattern.sub("", cleaned)
+    # Normalize remaining Windows backslashes inside Java source paths
+    cleaned = re.sub(r"\b(src|test|java|com|org|net)\\([\w\\.-]+\.java)", lambda m: m.group(0).replace("\\", "/"), cleaned)
+    return cleaned.strip()
+
+
+def extract_missing_packages(compile_stderr: str) -> List[str]:
+    """Extract deduplicated external Java package names missing from classpath."""
+    pkgs = sorted(set(MISSING_PKG_RE.findall(compile_stderr or "")))
+    return pkgs[:25]
 
 
 def _probe_cmd(cmd: List[str]) -> Optional[str]:
@@ -307,14 +331,28 @@ def _run_javac_junit5(
             )
 
         if comp.returncode != 0:
-            err = (comp.stderr or comp.stdout or "Compilation failed").strip()
+            raw_err = (comp.stderr or comp.stdout or "Compilation failed").strip()
+            clean_err = sanitize_output(raw_err, repo_dir, extra_roots=(work_tmp, junit_jar.parent))
+            missing_pkgs = extract_missing_packages(clean_err)
+            is_build_managed = (repo_dir / "pom.xml").exists() or any(
+                (repo_dir / f).exists() for f in ("build.gradle", "build.gradle.kts")
+            )
+            env_note = ""
+            if missing_pkgs and is_build_managed:
+                env_note = (
+                    "This Maven/Gradle repository imports external third-party packages not present on the local "
+                    "standalone javac classpath. Install Maven/Gradle locally or run via Docker Compose to execute "
+                    "its full test suite. Java indexing and static bug analysis still completed."
+                )
             return TestRunResult(
                 stage=stage,
                 runner="javac+junit5",
                 command="javac -d <tmp> -cp junit5 @sources.txt",
                 compiled=False,
-                compile_errors=err[-4000:],
-                raw_output=err[-MAX_RAW_OUTPUT:],
+                compile_errors=clean_err[-4000:],
+                missing_dependencies=missing_pkgs,
+                environment_note=env_note,
+                raw_output=clean_err[-MAX_RAW_OUTPUT:],
                 duration_ms=int((time.monotonic() - t0) * 1000),
             )
 
@@ -352,8 +390,15 @@ def _run_javac_junit5(
             )
 
         duration_ms = int((time.monotonic() - t0) * 1000)
-        raw = ((exec_proc.stdout or "") + "\n" + (exec_proc.stderr or "")).strip()[-MAX_RAW_OUTPUT:]
+        raw = sanitize_output(
+            ((exec_proc.stdout or "") + "\n" + (exec_proc.stderr or "")).strip()[-MAX_RAW_OUTPUT:],
+            repo_dir,
+            extra_roots=(work_tmp, junit_jar.parent),
+        )
         passed, failed, errors, skipped, failures = _parse_junit_xml_dir(reports_dir)
+        for f in failures:
+            f.stack_trace = sanitize_output(f.stack_trace, repo_dir, extra_roots=(work_tmp, junit_jar.parent))
+            f.message = sanitize_output(f.message, repo_dir, extra_roots=(work_tmp, junit_jar.parent))
 
         return TestRunResult(
             stage=stage,

@@ -77,6 +77,8 @@ class TestRunResult(BaseModel):
     command: str = ""
     compiled: bool = False
     compile_errors: str = ""
+    missing_dependencies: List[str] = Field(default_factory=list)
+    environment_note: str = ""
     passed: int = 0
     failed: int = 0
     errors: int = 0
