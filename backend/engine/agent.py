@@ -275,7 +275,7 @@ class AgentToolbox:
                     str(args.get("new_text", "")),
                     str(args.get("summary", "Applied code fix")),
                 )
-                self._record(name, path, "ok", f"Patched {path}: {args.get('summary', '')[:80]}", int((time.monotonic() - t0) * 1000), "VERIFYING", 78)
+                self._record(name, path, "ok", f"Patched {path}: {args.get('summary', '')}", int((time.monotonic() - t0) * 1000), "VERIFYING", 78)
                 return res
 
             if name == "get_git_diff":

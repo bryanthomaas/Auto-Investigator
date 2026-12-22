@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import axios from 'axios';
 import TopHeader from './TopHeader';
 import DocsSidebar from './DocsSidebar';
@@ -75,6 +75,11 @@ export default function DocsWorkspace({
   const [activeSection, setActiveSection] = useState('overview');
   const [searchQuery, setSearchQuery] = useState('');
   const [copiedTest, setCopiedTest] = useState(null);
+  const mainRef = useRef(null);
+
+  useEffect(() => {
+    if (mainRef.current) mainRef.current.scrollTop = 0;
+  }, [activeSection]);
 
   // Pull Request Studio state
   const [prTitle, setPrTitle] = useState(() => prPreview?.title || `fix: resolve bugs in ${report?.repo_name || 'repo'}`);
@@ -155,7 +160,7 @@ export default function DocsWorkspace({
       <div className="flex-1 flex overflow-hidden">
         <DocsSidebar activeSection={activeSection} onSelectSection={setActiveSection} report={report} />
 
-        <main className="flex-1 overflow-y-auto px-6 py-6 md:px-10 md:py-8 w-full">
+        <main ref={mainRef} className="flex-1 overflow-y-auto px-6 py-6 md:px-10 md:py-8 w-full">
           {report?.llm_warning && (
             <div className="mb-5 p-3.5 rounded-xl bg-amber-500/15 border border-amber-300/40 text-amber-100 text-xs font-mono flex items-start gap-2.5">
               <AlertTriangle className="w-4 h-4 text-amber-300 flex-shrink-0 mt-0.5" />
@@ -421,7 +426,7 @@ export default function DocsWorkspace({
                               key={fi}
                               className="rounded-lg bg-[#012487] border border-rose-400/30 p-3 text-xs font-mono"
                             >
-                              <summary className="cursor-pointer text-rose-200 font-semibold">
+                              <summary className="cursor-pointer text-rose-200 font-semibold break-words [overflow-wrap:anywhere]">
                                 {f.test_class}#{f.test_method} — {f.exception_type}: {f.message}
                               </summary>
                               {f.stack_trace && (
