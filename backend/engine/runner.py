@@ -1,0 +1,388 @@
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+import urllib.request
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+from engine.models import TestFailure, TestRunResult
+from engine.repo import IGNORE_DIRS, safe_rmtree
+
+JUNIT_JAR_NAME = "junit-platform-console-standalone-1.11.4.jar"
+JUNIT_JAR_URL = (
+    "https://repo1.maven.org/maven2/org/junit/platform/"
+    "junit-platform-console-standalone/1.11.4/"
+    "junit-platform-console-standalone-1.11.4.jar"
+)
+MAX_RAW_OUTPUT = 12_000
+
+
+def _probe_cmd(cmd: List[str]) -> Optional[str]:
+    exe = shutil.which(cmd[0])
+    if not exe:
+        return None
+    try:
+        res = subprocess.run([exe, *cmd[1:]], capture_output=True, text=True, timeout=8)
+        out = (res.stdout or res.stderr or "").strip().splitlines()
+        return out[0].strip() if out else "available"
+    except Exception:
+        return None
+
+
+def get_toolchain_status(cache_dir: str | Path) -> Dict[str, object]:
+    jar_path = Path(cache_dir) / JUNIT_JAR_NAME
+    return {
+        "java": _probe_cmd(["java", "-version"]),
+        "javac": _probe_cmd(["javac", "-version"]),
+        "maven": _probe_cmd(["mvn", "-version"]),
+        "gradle": _probe_cmd(["gradle", "-version"]),
+        "junit_jar_cached": jar_path.is_file() and jar_path.stat().st_size > 1_000_000,
+    }
+
+
+def ensure_junit_jar(cache_dir: str | Path) -> Path:
+    """Downloads official JUnit 5 Console Launcher once into cache_dir."""
+    cache = Path(cache_dir)
+    cache.mkdir(parents=True, exist_ok=True)
+    jar_path = cache / JUNIT_JAR_NAME
+    if jar_path.is_file() and jar_path.stat().st_size > 1_000_000:
+        return jar_path
+
+    tmp_path = jar_path.with_suffix(".tmp")
+    try:
+        req = urllib.request.Request(JUNIT_JAR_URL, headers={"User-Agent": "Auto-Investigator/2.0"})
+        with urllib.request.urlopen(req, timeout=45) as resp, open(tmp_path, "wb") as out:
+            shutil.copyfileobj(resp, out)
+        # Sanity-check ZIP/JAR magic bytes and size
+        if tmp_path.stat().st_size < 1_000_000:
+            raise RuntimeError("Downloaded JUnit jar appears truncated.")
+        with open(tmp_path, "rb") as fh:
+            if fh.read(2) != b"PK":
+                raise RuntimeError("Downloaded JUnit jar is not a valid JAR archive.")
+        tmp_path.replace(jar_path)
+        return jar_path
+    except Exception as exc:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        raise RuntimeError(f"Failed to acquire JUnit 5 Console Launcher: {exc}") from exc
+
+
+def _parse_junit_xml_dir(xml_dir: Path) -> Tuple[int, int, int, int, List[TestFailure]]:
+    passed = failed = errors = skipped = 0
+    failures: List[TestFailure] = []
+
+    if not xml_dir.exists():
+        return passed, failed, errors, skipped, failures
+
+    for xml_file in sorted(xml_dir.glob("TEST-*.xml")):
+        try:
+            tree = ET.parse(xml_file)
+            root = tree.getroot()
+        except ET.ParseError:
+            continue
+
+        suites = [root] if root.tag == "testsuite" else list(root.findall("testsuite"))
+        for suite in suites:
+            for tc in suite.findall("testcase"):
+                cls_name = tc.attrib.get("classname", "UnknownTest")
+                method_name = tc.attrib.get("name", "unknownMethod").rstrip("()")
+                fail_el = tc.find("failure")
+                err_el = tc.find("error")
+                skip_el = tc.find("skipped")
+
+                if skip_el is not None:
+                    skipped += 1
+                elif fail_el is not None or err_el is not None:
+                    el = fail_el if fail_el is not None else err_el
+                    if fail_el is not None:
+                        failed += 1
+                    else:
+                        errors += 1
+                    trace = (el.text or "").strip()
+                    line_match = re.search(r"\([A-Za-z0-9_]+\.java:(\d+)\)", trace)
+                    failures.append(
+                        TestFailure(
+                            test_class=cls_name,
+                            test_method=method_name,
+                            exception_type=el.attrib.get("type", ""),
+                            message=(el.attrib.get("message", "") or (trace.splitlines()[0] if trace else ""))[:400],
+                            stack_trace=trace[:2000],
+                            line_number=int(line_match.group(1)) if line_match else None,
+                        )
+                    )
+                else:
+                    passed += 1
+
+    return passed, failed, errors, skipped, failures
+
+
+def _collect_java_sources(repo_dir: Path) -> List[Path]:
+    files: List[Path] = []
+    for root, dirs, fnames in os.walk(repo_dir):
+        dirs[:] = sorted(d for d in dirs if d not in IGNORE_DIRS and not d.startswith("."))
+        for fname in sorted(fnames):
+            if fname.endswith(".java"):
+                files.append(Path(root) / fname)
+    return files
+
+
+def _run_maven(repo_dir: Path, test_class: Optional[str], stage: str, timeout: int) -> Optional[TestRunResult]:
+    if not (repo_dir / "pom.xml").exists():
+        return None
+    is_win = os.name == "nt"
+    wrapper = repo_dir / ("mvnw.cmd" if is_win else "mvnw")
+    exe = str(wrapper) if wrapper.is_file() else shutil.which("mvn")
+    if not exe:
+        return None
+
+    cmd = [exe, "-B", "test"]
+    if test_class:
+        cmd.append(f"-Dtest={test_class}")
+
+    t0 = time.monotonic()
+    try:
+        proc = subprocess.run(cmd, cwd=str(repo_dir), capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return TestRunResult(
+            stage=stage,
+            runner="maven",
+            command=" ".join(cmd),
+            compiled=False,
+            compile_errors=f"Maven test execution timed out after {timeout}s.",
+            duration_ms=int((time.monotonic() - t0) * 1000),
+        )
+
+    duration_ms = int((time.monotonic() - t0) * 1000)
+    raw = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[-MAX_RAW_OUTPUT:]
+    xml_dir = repo_dir / "target" / "surefire-reports"
+    passed, failed, errors, skipped, failures = _parse_junit_xml_dir(xml_dir)
+    compiled = "COMPILATION ERROR" not in raw and (passed + failed + errors + skipped > 0 or proc.returncode == 0)
+
+    return TestRunResult(
+        stage=stage,
+        runner="maven",
+        command=" ".join(cmd),
+        compiled=compiled,
+        compile_errors="" if compiled else raw[-3000:],
+        passed=passed,
+        failed=failed,
+        errors=errors,
+        skipped=skipped,
+        duration_ms=duration_ms,
+        failures=failures,
+        raw_output=raw,
+    )
+
+
+def _run_gradle(repo_dir: Path, test_class: Optional[str], stage: str, timeout: int) -> Optional[TestRunResult]:
+    if not any((repo_dir / f).exists() for f in ("build.gradle", "build.gradle.kts")):
+        return None
+    is_win = os.name == "nt"
+    wrapper = repo_dir / ("gradlew.bat" if is_win else "gradlew")
+    exe = str(wrapper) if wrapper.is_file() else shutil.which("gradle")
+    if not exe:
+        return None
+
+    cmd = [exe, "test", "--no-daemon"]
+    if test_class:
+        cmd.extend(["--tests", test_class])
+
+    t0 = time.monotonic()
+    try:
+        proc = subprocess.run(cmd, cwd=str(repo_dir), capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return TestRunResult(
+            stage=stage,
+            runner="gradle",
+            command=" ".join(cmd),
+            compiled=False,
+            compile_errors=f"Gradle test execution timed out after {timeout}s.",
+            duration_ms=int((time.monotonic() - t0) * 1000),
+        )
+
+    duration_ms = int((time.monotonic() - t0) * 1000)
+    raw = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[-MAX_RAW_OUTPUT:]
+    xml_dir = repo_dir / "build" / "test-results" / "test"
+    passed, failed, errors, skipped, failures = _parse_junit_xml_dir(xml_dir)
+    compiled = "Compilation failed" not in raw and (passed + failed + errors + skipped > 0 or proc.returncode == 0)
+
+    return TestRunResult(
+        stage=stage,
+        runner="gradle",
+        command=" ".join(cmd),
+        compiled=compiled,
+        compile_errors="" if compiled else raw[-3000:],
+        passed=passed,
+        failed=failed,
+        errors=errors,
+        skipped=skipped,
+        duration_ms=duration_ms,
+        failures=failures,
+        raw_output=raw,
+    )
+
+
+def _run_javac_junit5(
+    repo_dir: Path,
+    cache_dir: str | Path,
+    test_class: Optional[str],
+    stage: str,
+    timeout: int,
+) -> TestRunResult:
+    """
+    Standalone Java compilation + JUnit 5 execution using javac and junit-platform-console-standalone.
+    shortcut: handles standard-library and JUnit 5 projects without external Maven artifacts; repos with third-party deps require mvn/mvnw or Docker.
+    """
+    javac_exe = shutil.which("javac")
+    java_exe = shutil.which("java")
+    if not javac_exe or not java_exe:
+        return TestRunResult(
+            stage=stage,
+            runner="javac+junit5",
+            compiled=False,
+            compile_errors="JDK (`javac` / `java`) not found on PATH.",
+        )
+
+    java_files = _collect_java_sources(repo_dir)
+    if not java_files:
+        return TestRunResult(
+            stage=stage,
+            runner="javac+junit5",
+            compiled=False,
+            compile_errors="No .java source files found in repository.",
+        )
+
+    t0 = time.monotonic()
+    try:
+        junit_jar = ensure_junit_jar(cache_dir)
+    except RuntimeError as exc:
+        return TestRunResult(
+            stage=stage,
+            runner="javac+junit5",
+            compiled=False,
+            compile_errors=str(exc),
+            duration_ms=int((time.monotonic() - t0) * 1000),
+        )
+
+    work_tmp = Path(tempfile.mkdtemp(prefix="java_test_run_"))
+    classes_dir = work_tmp / "classes"
+    reports_dir = work_tmp / "reports"
+    classes_dir.mkdir(parents=True, exist_ok=True)
+    reports_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        # 1. Compile all Java sources cleanly outside the repo (keeps git working tree clean)
+        sources_argfile = work_tmp / "sources.txt"
+        sources_argfile.write_text(
+            "\n".join(f'"{p.as_posix()}"' for p in java_files),
+            encoding="utf-8",
+        )
+        compile_cmd = [
+            javac_exe,
+            "-encoding", "UTF-8",
+            "-d", str(classes_dir),
+            "-cp", str(junit_jar),
+            f"@{sources_argfile}",
+        ]
+        try:
+            comp = subprocess.run(
+                compile_cmd,
+                cwd=str(repo_dir),
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            return TestRunResult(
+                stage=stage,
+                runner="javac+junit5",
+                command="javac + junit5",
+                compiled=False,
+                compile_errors=f"`javac` compilation timed out after {timeout}s.",
+                duration_ms=int((time.monotonic() - t0) * 1000),
+            )
+
+        if comp.returncode != 0:
+            err = (comp.stderr or comp.stdout or "Compilation failed").strip()
+            return TestRunResult(
+                stage=stage,
+                runner="javac+junit5",
+                command="javac -d <tmp> -cp junit5 @sources.txt",
+                compiled=False,
+                compile_errors=err[-4000:],
+                raw_output=err[-MAX_RAW_OUTPUT:],
+                duration_ms=int((time.monotonic() - t0) * 1000),
+            )
+
+        # 2. Execute JUnit 5 Console Launcher
+        run_cmd = [
+            java_exe,
+            "-jar", str(junit_jar),
+            "execute",
+            "--class-path", str(classes_dir),
+            "--reports-dir", str(reports_dir),
+            "--disable-banner",
+            "--disable-ansi-colors",
+        ]
+        if test_class:
+            run_cmd.extend(["--select-class", test_class])
+        else:
+            run_cmd.append("--scan-class-path")
+
+        try:
+            exec_proc = subprocess.run(
+                run_cmd,
+                cwd=str(repo_dir),
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            return TestRunResult(
+                stage=stage,
+                runner="javac+junit5",
+                command="java -jar junit-platform-console-standalone execute",
+                compiled=True,
+                compile_errors=f"JUnit test execution timed out after {timeout}s.",
+                duration_ms=int((time.monotonic() - t0) * 1000),
+            )
+
+        duration_ms = int((time.monotonic() - t0) * 1000)
+        raw = ((exec_proc.stdout or "") + "\n" + (exec_proc.stderr or "")).strip()[-MAX_RAW_OUTPUT:]
+        passed, failed, errors, skipped, failures = _parse_junit_xml_dir(reports_dir)
+
+        return TestRunResult(
+            stage=stage,
+            runner="javac+junit5",
+            command=f"javac ({len(java_files)} files) && junit5 execute" + (f" --select-class {test_class}" if test_class else " --scan-class-path"),
+            compiled=True,
+            passed=passed,
+            failed=failed,
+            errors=errors,
+            skipped=skipped,
+            duration_ms=duration_ms,
+            failures=failures,
+            raw_output=raw,
+        )
+    finally:
+        safe_rmtree(work_tmp)
+
+
+def run_java_tests(
+    repo_dir: str | Path,
+    cache_dir: str | Path,
+    stage: str = "run",
+    test_class: Optional[str] = None,
+    timeout: int = 120,
+) -> TestRunResult:
+    """Runs Java tests via Maven/Gradle if installed, falling back to javac + JUnit 5."""
+    root = Path(repo_dir)
+    for runner_fn in (_run_maven, _run_gradle):
+        res = runner_fn(root, test_class, stage, timeout)
+        if res is not None:
+            return res
+    return _run_javac_junit5(root, cache_dir, test_class, stage, timeout)

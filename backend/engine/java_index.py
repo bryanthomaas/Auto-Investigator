@@ -1,0 +1,399 @@
+import os
+import re
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+from engine.models import (
+    BugFinding,
+    JavaClassInfo,
+    JavaDependency,
+    JavaMethod,
+    JavaProjectIndex,
+)
+from engine.repo import IGNORE_DIRS
+
+PACKAGE_RE = re.compile(r"^\s*package\s+([\w.]+)\s*;", re.MULTILINE)
+IMPORT_RE = re.compile(r"^\s*import\s+(?:static\s+)?([\w.*]+)\s*;", re.MULTILINE)
+TYPE_DECL_RE = re.compile(
+    r"\b(?:public|protected|private)?\s*(?:abstract|final|static|sealed|non-sealed)?\s*"
+    r"(class|interface|enum|record)\s+([A-Za-z_]\w*)"
+    r"(?:<[^>{}]+>)?"
+    r"(?:\s*\([^)]*\))?"
+    r"(?:\s+extends\s+([A-Za-z_][\w.<>,\s]*?))?"
+    r"(?:\s+implements\s+([A-Za-z_][\w.<>,\s]*?))?"
+    r"\s*\{"
+)
+METHOD_RE = re.compile(
+    r"^\s*(public|protected|private)?\s*(?:static\s+|final\s+|synchronized\s+|abstract\s+)*"
+    r"([A-Za-z_][\w.<>\[\],\s?]*?)\s+([a-zA-Z_]\w*)\s*\(([^)]*)\)\s*(?:throws\s+[\w.,\s]+)?\s*\{",
+    re.MULTILINE,
+)
+SKIP_METHOD_NAMES = {"if", "for", "while", "switch", "catch", "try", "synchronized", "else", "return"}
+GRADLE_DEP_RE = re.compile(
+    r"""(implementation|testImplementation|api|compileOnly|runtimeOnly|testRuntimeOnly)\s*\(?\s*['"]([^:'"]+):([^:'"]+)(?::([^'"]+))?['"]\s*\)?"""
+)
+
+
+def _strip_comments(source: str) -> str:
+    """Replace comments with same-line spaces so line numbers stay exact."""
+    def _blank(match: re.Match) -> str:
+        return "".join("\n" if ch == "\n" else " " for ch in match.group(0))
+
+    no_block = re.sub(r"/\*.*?\*/", _blank, source, flags=re.DOTALL)
+    return re.sub(r"//[^\n]*", lambda m: " " * len(m.group(0)), no_block)
+
+
+def _parse_pom_xml(pom_path: Path) -> Tuple[str, List[JavaDependency]]:
+    java_version = ""
+    deps: List[JavaDependency] = []
+    try:
+        tree = ET.parse(pom_path)
+        root = tree.getroot()
+    except ET.ParseError:
+        return java_version, deps
+
+    def _local(tag: str) -> str:
+        return tag.split("}", 1)[-1] if "}" in tag else tag
+
+    for elem in root.iter():
+        name = _local(elem.tag)
+        if name in ("maven.compiler.source", "maven.compiler.release", "java.version") and elem.text:
+            java_version = elem.text.strip()
+        elif name == "dependency":
+            fields: Dict[str, str] = {}
+            for child in elem:
+                cname = _local(child.tag)
+                if child.text:
+                    fields[cname] = child.text.strip()
+            if fields.get("groupId") and fields.get("artifactId"):
+                deps.append(
+                    JavaDependency(
+                        group_id=fields["groupId"],
+                        artifact_id=fields["artifactId"],
+                        version=fields.get("version", ""),
+                        scope=fields.get("scope", "compile"),
+                    )
+                )
+    return java_version, deps
+
+
+def _parse_gradle(gradle_path: Path) -> Tuple[str, List[JavaDependency]]:
+    java_version = ""
+    deps: List[JavaDependency] = []
+    try:
+        text = gradle_path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return java_version, deps
+
+    ver_match = re.search(r"(?:sourceCompatibility|JavaLanguageVersion\.of)\s*[=(]\s*['\"]?(?:VERSION_)?(\d+)['\"]?", text)
+    if ver_match:
+        java_version = ver_match.group(1)
+
+    for scope, group_id, artifact_id, version in GRADLE_DEP_RE.findall(text):
+        deps.append(
+            JavaDependency(
+                group_id=group_id,
+                artifact_id=artifact_id,
+                version=version or "",
+                scope="test" if "test" in scope.lower() else "compile",
+            )
+        )
+    return java_version, deps
+
+
+def _sanitize_mermaid_label(text: str) -> str:
+    return re.sub(r'["`<>\\\[\]{}]', "", text).strip()[:60]
+
+
+def build_mermaid_diagram(
+    repo_name: str,
+    java_index: JavaProjectIndex,
+    file_tree: List[str],
+) -> str:
+    """Build a guaranteed-valid Mermaid flowchart for Java classes or top-level dirs."""
+    prod_classes = [c for c in java_index.classes if not c.is_test]
+    if prod_classes:
+        lines = ["graph TD"]
+        id_map: Dict[str, str] = {}
+        selected = prod_classes[:24]
+        for idx, cls in enumerate(selected):
+            nid = f"C{idx}"
+            id_map[cls.name] = nid
+            label = _sanitize_mermaid_label(f"{cls.name} ({cls.kind})")
+            lines.append(f'    {nid}["{label}"]')
+
+        edge_count = 0
+        for src, dst in java_index.dependency_edges:
+            if src in id_map and dst in id_map and src != dst:
+                lines.append(f"    {id_map[src]} --> {id_map[dst]}")
+                edge_count += 1
+
+        # Connect isolated classes under a root package node so diagram stays readable
+        if edge_count == 0:
+            root_label = _sanitize_mermaid_label(repo_name)
+            lines.insert(1, f'    Root["{root_label}"]')
+            for cls in selected[:12]:
+                lines.append(f"    Root --> {id_map[cls.name]}")
+
+        return "\n".join(lines)
+
+    top_dirs = sorted({p.split("/")[0] for p in file_tree if "/" in p})
+    lines = ["graph TD", f'    Root["{_sanitize_mermaid_label(repo_name)}"]']
+    for idx, d in enumerate(top_dirs[:10]):
+        lines.append(f'    Root --> D{idx}["{_sanitize_mermaid_label(d)}/"]')
+    if not top_dirs:
+        lines.append('    Root --> Files["Source Files"]')
+    return "\n".join(lines)
+
+
+def index_java_project(repo_path: str | Path, repo_name: str, file_tree: List[str]) -> JavaProjectIndex:
+    """
+    Indexes Java build files, classes, methods, and internal/external dependencies.
+    shortcut: regex/comment-stripped Java parser instead of full javac AST; upgrade to tree-sitter-java if complex nested generics need exact AST.
+    """
+    root = Path(repo_path)
+    build_tool = "plain-javac"
+    java_version = ""
+    ext_deps: List[JavaDependency] = []
+
+    pom_path = root / "pom.xml"
+    gradle_path = next((root / f for f in ("build.gradle", "build.gradle.kts") if (root / f).exists()), None)
+
+    if pom_path.exists():
+        build_tool = "maven"
+        java_version, ext_deps = _parse_pom_xml(pom_path)
+    elif gradle_path is not None:
+        build_tool = "gradle"
+        java_version, ext_deps = _parse_gradle(gradle_path)
+
+    java_files: List[Path] = []
+    for dirpath, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in IGNORE_DIRS and not d.startswith("."))
+        for fname in sorted(files):
+            if fname.endswith(".java"):
+                java_files.append(Path(dirpath) / fname)
+
+    if not java_files:
+        idx = JavaProjectIndex(
+            build_tool="non-java",
+            java_version=java_version,
+            external_dependencies=ext_deps,
+        )
+        idx.mermaid_diagram = build_mermaid_diagram(repo_name, idx, file_tree)
+        return idx
+
+    classes: List[JavaClassInfo] = []
+    source_roots = set()
+    test_roots = set()
+    stripped_sources: Dict[str, str] = {}
+
+    for jfile in java_files:
+        rel_path = jfile.relative_to(root).as_posix()
+        try:
+            raw = jfile.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+
+        clean = _strip_comments(raw)
+        stripped_sources[rel_path] = clean
+        line_count = raw.count("\n") + 1
+
+        pkg_match = PACKAGE_RE.search(clean)
+        package = pkg_match.group(1) if pkg_match else ""
+        imports = IMPORT_RE.findall(clean)
+
+        is_test = (
+            "/test/" in f"/{rel_path}"
+            or rel_path.startswith("test/")
+            or jfile.stem.endswith(("Test", "Tests", "IT"))
+            or "@Test" in clean
+        )
+
+        # Record source/test roots
+        if "src/test/java" in rel_path:
+            test_roots.add(rel_path.split("src/test/java")[0] + "src/test/java")
+        elif "src/main/java" in rel_path:
+            source_roots.add(rel_path.split("src/main/java")[0] + "src/main/java")
+        elif is_test:
+            test_roots.add(str(jfile.parent.relative_to(root).as_posix()))
+        else:
+            source_roots.add(str(jfile.parent.relative_to(root).as_posix()))
+
+        type_match = TYPE_DECL_RE.search(clean)
+        kind = type_match.group(1) if type_match else "class"
+        cls_name = type_match.group(2) if type_match else jfile.stem
+        extends = type_match.group(3).strip().split("<")[0].strip() if type_match and type_match.group(3) else None
+        implements_raw = type_match.group(4) if type_match and type_match.group(4) else ""
+        implements = [
+            iface.strip().split("<")[0].strip()
+            for iface in implements_raw.split(",")
+            if iface.strip()
+        ]
+
+        methods: List[JavaMethod] = []
+        for m in METHOD_RE.finditer(clean):
+            vis = m.group(1) or "package"
+            ret = m.group(2).strip()
+            mname = m.group(3).strip()
+            params = " ".join(m.group(4).split())
+            if mname in SKIP_METHOD_NAMES or mname == cls_name:
+                continue
+            line_no = clean[: m.start()].count("\n") + 1
+            methods.append(
+                JavaMethod(
+                    name=mname,
+                    signature=f"{ret} {mname}({params})",
+                    return_type=ret,
+                    visibility=vis,
+                    line=line_no,
+                )
+            )
+
+        full_name = f"{package}.{cls_name}" if package else cls_name
+        classes.append(
+            JavaClassInfo(
+                name=cls_name,
+                full_name=full_name,
+                package=package,
+                kind=kind,
+                file_path=rel_path,
+                is_test=is_test,
+                extends=extends,
+                implements=implements,
+                imports=imports,
+                methods=methods,
+                line_count=line_count,
+            )
+        )
+
+    # Resolve internal class-to-class dependency edges
+    known_names = {c.name for c in classes}
+    edges: List[Tuple[str, str]] = []
+    seen_edges = set()
+
+    for cls in classes:
+        clean = stripped_sources.get(cls.file_path, "")
+        deps_found = set()
+        for imp in cls.imports:
+            simple = imp.rsplit(".", 1)[-1]
+            if simple in known_names and simple != cls.name:
+                deps_found.add(simple)
+        for other in known_names:
+            if other == cls.name or other in deps_found:
+                continue
+            if re.search(rf"\b{re.escape(other)}\b", clean):
+                deps_found.add(other)
+
+        cls.depends_on = sorted(deps_found)
+        for target in cls.depends_on:
+            edge = (cls.name, target)
+            if edge not in seen_edges:
+                seen_edges.add(edge)
+                edges.append(edge)
+
+    project_index = JavaProjectIndex(
+        build_tool=build_tool,
+        java_version=java_version,
+        source_roots=sorted(source_roots),
+        test_roots=sorted(test_roots),
+        external_dependencies=ext_deps,
+        classes=classes,
+        dependency_edges=edges,
+    )
+    project_index.mermaid_diagram = build_mermaid_diagram(repo_name, project_index, file_tree)
+    return project_index
+
+
+def run_static_bug_scan(repo_path: str | Path, java_index: JavaProjectIndex) -> List[BugFinding]:
+    """
+    Deterministic static analyzer for high-signal Java bug patterns.
+    Used both as hints for the LLM agent and as honest findings in static/offline mode.
+    """
+    findings: List[BugFinding] = []
+    root = Path(repo_path)
+    seq = 1
+
+    for cls in java_index.classes:
+        if cls.is_test:
+            continue
+        fpath = root / cls.file_path
+        try:
+            lines = fpath.read_text(encoding="utf-8", errors="ignore").splitlines()
+        except OSError:
+            continue
+
+        for lineno, line in enumerate(lines, start=1):
+            stripped = line.strip()
+            if stripped.startswith(("//", "*", "/*")):
+                continue
+
+            # 1. Reference equality (== / !=) against String literal
+            if re.search(r'(?:==|!=)\s*"[^"]*"|"[^"]*"\s*(?:==|!=)', stripped):
+                findings.append(
+                    BugFinding(
+                        id=f"BUG-{seq:02d}",
+                        title="String compared with reference equality (== / !=)",
+                        severity="high",
+                        file_path=cls.file_path,
+                        line_start=lineno,
+                        line_end=lineno,
+                        description=f"Line {lineno} compares a String using `==` or `!=` (`{stripped}`), which compares object references rather than string contents.",
+                        root_cause="Non-interned Strings with identical text (e.g., `new String(...)` or parsed input) fail `==` comparison.",
+                        reproduction_hint='Pass `new String("...")` with the matching literal value and assert the branch triggers.',
+                    )
+                )
+                seq += 1
+
+            # 2. Unboxed Map.get() directly assigned to primitive -> NullPointerException
+            if re.search(r"\b(?:int|long|double|boolean)\s+\w+\s*=\s*\w+\.get\s*\(", stripped):
+                findings.append(
+                    BugFinding(
+                        id=f"BUG-{seq:02d}",
+                        title="Unchecked unboxing of Map.get() can throw NullPointerException",
+                        severity="critical",
+                        file_path=cls.file_path,
+                        line_start=lineno,
+                        line_end=lineno,
+                        description=f"Line {lineno} unboxes the result of `.get(...)` directly into a primitive (`{stripped}`).",
+                        root_cause="When the key is absent, `Map.get()` returns `null` and auto-unboxing throws `NullPointerException`.",
+                        reproduction_hint="Call the method with a missing/unknown key and observe `NullPointerException`.",
+                    )
+                )
+                seq += 1
+
+            # 3. Integer division by 100 before multiplication -> truncates percentage to 0
+            if re.search(r"\(\s*[A-Za-z_]\w*\s*/\s*100\s*\)", stripped):
+                findings.append(
+                    BugFinding(
+                        id=f"BUG-{seq:02d}",
+                        title="Integer division by 100 truncates percentage to zero",
+                        severity="high",
+                        file_path=cls.file_path,
+                        line_start=lineno,
+                        line_end=lineno,
+                        description=f"Line {lineno} divides an integer percentage by 100 before multiplying (`{stripped}`).",
+                        root_cause="In Java integer arithmetic, any `percent < 100` yields `percent / 100 == 0`.",
+                        reproduction_hint="Invoke with a percentage such as 10 or 20 and verify the computed discount is non-zero.",
+                    )
+                )
+                seq += 1
+
+            # 4. Empty catch block swallowing exceptions
+            if re.search(r"catch\s*\([^)]+\)\s*\{\s*\}", stripped):
+                findings.append(
+                    BugFinding(
+                        id=f"BUG-{seq:02d}",
+                        title="Empty catch block silently swallows exception",
+                        severity="medium",
+                        file_path=cls.file_path,
+                        line_start=lineno,
+                        line_end=lineno,
+                        description=f"Line {lineno} catches an exception and discards it without logging or rethrowing.",
+                        root_cause="Swallowed exceptions hide failure states and corrupt downstream execution.",
+                        reproduction_hint="Trigger the error condition and assert an exception or safe fallback is surfaced.",
+                    )
+                )
+                seq += 1
+
+    return findings
