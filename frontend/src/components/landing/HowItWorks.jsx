@@ -7,31 +7,31 @@ const STEPS = [
     title: 'Index Java Classes & Dependencies',
     icon: GitBranch,
     description:
-      'Clones any public GitHub repository, parses Maven/Gradle manifests, maps Java classes, methods, and internal dependency graphs.',
+      'Clones any public GitHub repository, parses Maven/Gradle manifests, and maps classes, methods, and internal dependency graphs.',
   },
   {
     step: '02',
-    title: 'Hunt Bugs, Generate & Run JUnit Tests',
+    title: 'Hunt Bugs & Execute JUnit 5 Tests',
     icon: FlaskConical,
     description:
-      'Tool-calling AI agent detects potential bugs, writes JUnit 5 regression tests, executes them on the JDK, and inspects real stack traces.',
+      'Detects concrete bugs, writes JUnit 5 regression tests, compiles and runs them on the JDK, and parses real stack traces.',
   },
   {
     step: '03',
-    title: 'Verify Fixes & Open Pull Requests',
+    title: 'Verify Patches & Open Pull Requests',
     icon: GitPullRequest,
     description:
-      'Applies surgical code patches, re-runs tests to prove failures turn green, generates unified git diffs, and creates GitHub Pull Requests.',
+      'Applies surgical fixes, re-runs tests to confirm failures turn green, computes unified diffs, and creates GitHub Pull Requests.',
   },
 ];
 
 export default function HowItWorks() {
   return (
-    <section id="how-it-works-section" data-animate="how-it-works" className="w-full scroll-mt-16">
+    <section id="how-it-works-section" className="w-full scroll-mt-16">
       <div className="mb-5 flex flex-col sm:flex-row sm:items-end justify-between gap-2 border-b border-[#FEFDFE]/15 pb-3">
-        <h2 className="text-2xl sm:text-3xl font-bold text-[#FEFDFE] tracking-tight font-display">How It Works</h2>
-        <p className="text-[#E4EBFE] text-sm font-sans">
-          Autonomous backend engineering loop: inspect, test, diagnose, patch, verify, and ship.
+        <h2 className="type-section">How It Works</h2>
+        <p className="type-ui text-[#B2C6FA]">
+          Autonomous backend loop: inspect, test, diagnose, patch, verify, and ship.
         </p>
       </div>
 
@@ -39,19 +39,16 @@ export default function HowItWorks() {
         {STEPS.map((item) => {
           const Icon = item.icon;
           return (
-            <div
-              key={item.step}
-              className="ocean-card svz-panel p-5 rounded-xl border border-[#FEFDFE]/20 hover:border-[#C7FC02]/60 transition-colors flex flex-col justify-between bg-[#012EA8]"
-            >
+            <div key={item.step} className="surface-card card-interactive p-5 flex flex-col justify-between">
               <div>
-                <div className="flex items-center justify-between mb-3">
-                  <div className="w-9 h-9 rounded-lg bg-[#012487] border border-[#FEFDFE]/15 flex items-center justify-center text-[#C7FC02]">
-                    <Icon className="w-4 h-4 text-[#C7FC02]" />
+                <div className="flex items-center justify-between mb-3.5">
+                  <div className="w-9 h-9 surface-well flex items-center justify-center text-[#C7FC02]">
+                    <Icon className="w-4 h-4" />
                   </div>
-                  <span className="text-xl font-mono font-bold text-[#C7FC02]">{item.step}</span>
+                  <span className="type-code text-[#C7FC02] font-semibold">{item.step}</span>
                 </div>
-                <h3 className="text-lg font-semibold font-display text-[#FEFDFE] mb-1.5">{item.title}</h3>
-                <p className="text-sm text-[#E4EBFE] leading-relaxed font-sans">{item.description}</p>
+                <h3 className="type-card-title mb-2">{item.title}</h3>
+                <p className="type-body">{item.description}</p>
               </div>
             </div>
           );

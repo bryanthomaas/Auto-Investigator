@@ -2,38 +2,39 @@ import React, { useState, useEffect } from 'react';
 import Waves from '../reactbits/Waves/Waves';
 
 export default function OceanBackground() {
-  const [hasWebGL2, setHasWebGL2] = useState(true);
+  const [enableWaves, setEnableWaves] = useState(false);
 
   useEffect(() => {
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) return;
+
     try {
       const canvas = document.createElement('canvas');
-      const gl = canvas.getContext('webgl2');
-      if (!gl) {
-        setHasWebGL2(false);
-      }
+      if (canvas.getContext('webgl2')) setEnableWaves(true);
     } catch {
-      setHasWebGL2(false);
+      /* solid fallback */
     }
   }, []);
 
   return (
-    <div className="fixed inset-0 pointer-events-none z-0 overflow-hidden bg-[#013CD3]">
-      {hasWebGL2 ? (
+    <div aria-hidden="true" className="fixed inset-0 pointer-events-none z-0 overflow-hidden bg-[#013CD3]">
+      {enableWaves && (
         <Waves
-          lineColor="rgba(254, 253, 254, 0.14)"
+          lineColor="rgba(254, 253, 254, 0.12)"
           backgroundColor="#013CD3"
           accentColor="#C7FC02"
-          waveSpeedX={0.005}
-          waveSpeedY={0.003}
-          waveAmpX={14}
-          waveAmpY={8}
+          waveSpeedX={0.004}
+          waveSpeedY={0.0025}
+          waveAmpX={12}
+          waveAmpY={6}
           friction={0.95}
-          tension={0.006}
-          maxCursorMove={40}
-          className="opacity-25"
+          tension={0.005}
+          maxCursorMove={32}
+          className="opacity-20"
         />
-      ) : (
-        <div className="absolute inset-0 bg-[#013CD3]" />
       )}
     </div>
   );

@@ -1,6 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import axios from 'axios';
-import { gsap } from 'gsap';
 import {
   Github,
   ArrowRight,
@@ -13,7 +12,6 @@ import {
   Cpu,
   GitPullRequest,
 } from 'lucide-react';
-import ShinyText from '../reactbits/ShinyText/ShinyText';
 import PreviewBanner from '../common/PreviewBanner';
 
 const QUICK_REPOS = [
@@ -45,8 +43,6 @@ export default function HeroInput({ onSubmit, loading }) {
   const [health, setHealth] = useState(null);
   const [error, setError] = useState(null);
 
-  const keyInputContainerRef = useRef(null);
-
   const serverConfigured = Boolean(health?.gemini_configured);
   const hasValidKey = Boolean(apiKey && apiKey.trim().length > 0);
   const hasGithubToken = Boolean(githubToken && githubToken.trim().length > 0) || Boolean(health?.github_configured);
@@ -58,15 +54,6 @@ export default function HeroInput({ onSubmit, loading }) {
       .then((res) => setHealth(res.data))
       .catch(() => {});
   }, []);
-
-  useEffect(() => {
-    if (!keyInputContainerRef.current || !showKeyInput) return;
-    gsap.fromTo(
-      keyInputContainerRef.current,
-      { height: 0, autoAlpha: 0, y: -6 },
-      { height: 'auto', autoAlpha: 1, y: 0, duration: 0.25, ease: 'power2.out' }
-    );
-  }, [showKeyInput]);
 
   const handleApiKeyChange = (val) => {
     const sanitized = typeof val === 'string' ? val.trim().replace(/\s+/g, '') : '';
@@ -94,16 +81,12 @@ export default function HeroInput({ onSubmit, loading }) {
     setError(null);
     const trimmed = raw.trim();
     if (!trimmed) {
-      setError('Enter a public GitHub repository URL or choose the Demo Java Shop.');
+      setError('Enter a public GitHub repository URL or choose Demo: Buggy Java Shop.');
       return;
     }
 
     if (trimmed === 'demo://buggy-java-shop') {
-      onSubmit({
-        repoUrl: trimmed,
-        apiKey: apiKey.trim() || null,
-        githubToken: githubToken.trim() || null,
-      });
+      onSubmit({ repoUrl: trimmed, apiKey: apiKey.trim() || null, githubToken: githubToken.trim() || null });
       return;
     }
 
@@ -115,11 +98,7 @@ export default function HeroInput({ onSubmit, loading }) {
       return;
     }
 
-    onSubmit({
-      repoUrl: sanitized,
-      apiKey: apiKey.trim() || null,
-      githubToken: githubToken.trim() || null,
-    });
+    onSubmit({ repoUrl: sanitized, apiKey: apiKey.trim() || null, githubToken: githubToken.trim() || null });
   };
 
   const handleSubmit = (e) => {
@@ -128,53 +107,43 @@ export default function HeroInput({ onSubmit, loading }) {
   };
 
   return (
-    <div className="w-full max-w-5xl mx-auto flex flex-col items-center text-center">
-      <div className="inline-flex flex-wrap items-center justify-center gap-2 mb-3 text-xs font-mono">
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#012487] border border-[#FEFDFE]/20 text-[#E4EBFE]">
+    <div className="w-full flex flex-col items-center text-center">
+      {/* Live Runtime Telemetry Pills */}
+      <div data-enter className="inline-flex flex-wrap items-center justify-center gap-2 mb-5 type-code">
+        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full surface-well text-[#E4EBFE]">
           <Cpu className="w-3.5 h-3.5 text-[#C7FC02]" />
           <span>{javaReady ? `JDK Ready (${health.toolchain.javac})` : 'Checking JDK...'}</span>
         </span>
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#012487] border border-[#FEFDFE]/20 text-[#E4EBFE]">
+        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full surface-well text-[#E4EBFE]">
           <FlaskConical className="w-3.5 h-3.5 text-[#C7FC02]" />
           <span>JUnit 5 Runner</span>
         </span>
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#012487] border border-[#FEFDFE]/20 text-[#E4EBFE]">
+        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full surface-well text-[#E4EBFE]">
           <GitPullRequest className="w-3.5 h-3.5 text-[#C7FC02]" />
           <span>{hasGithubToken ? 'GitHub PR Ready' : 'PR Preview + Token Ready'}</span>
         </span>
       </div>
 
-      <h1
-        data-animate="hero-title"
-        className="text-4xl sm:text-5xl md:text-6xl font-semibold font-display tracking-tight mb-3 text-[#FEFDFE]"
-      >
-        <ShinyText
-          text="Autonomous Repo Investigator"
-          color="#FEFDFE"
-          shineColor="#FEFDFE"
-          speed={6}
-          disabled={true}
-          className="text-4xl sm:text-5xl md:text-6xl font-semibold font-display tracking-tight"
-        />
+      {/* Display Title */}
+      <h1 data-enter className="type-display mb-4 max-w-3xl">
+        Autonomous Repo Investigator
       </h1>
 
-      <p className="text-base sm:text-lg text-[#E4EBFE] max-w-2xl mb-5 leading-relaxed font-sans">
-        Independently reads GitHub repositories, maps Java classes & dependencies, finds bugs, generates & executes
-        JUnit 5 tests, verifies code fixes, and opens Pull Requests.
+      <p data-enter className="type-body max-w-2xl mb-6">
+        Reads GitHub repositories, maps Java classes and dependencies, hunts bugs, generates and executes JUnit 5
+        tests, verifies fixes, and opens Pull Requests.
       </p>
 
-      <PreviewBanner
-        apiKey={apiKey}
-        serverConfigured={serverConfigured}
-        onConfigureKey={() => setShowKeyInput(true)}
-        className="mb-4 w-full text-left"
-      />
+      <div data-enter className="w-full mb-4">
+        <PreviewBanner
+          apiKey={apiKey}
+          serverConfigured={serverConfigured}
+          onConfigureKey={() => setShowKeyInput(true)}
+        />
+      </div>
 
-      <form
-        data-animate="hero-form"
-        onSubmit={handleSubmit}
-        className="w-full svz-panel p-5 rounded-xl border border-[#FEFDFE]/20 bg-[#012EA8]"
-      >
+      {/* Main Input Form */}
+      <form data-enter onSubmit={handleSubmit} className="w-full surface-card p-5 text-left">
         <div className="flex flex-col md:flex-row gap-3">
           <div className="flex-1 relative">
             <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
@@ -188,7 +157,7 @@ export default function HeroInput({ onSubmit, loading }) {
                 if (error) setError(null);
               }}
               placeholder="https://github.com/owner/java-repo  or  demo://buggy-java-shop"
-              className="w-full pl-10 pr-4 py-3.5 rounded-lg ocean-input border border-[#FEFDFE]/20 text-[#FEFDFE] placeholder-[#B2C6FA] text-sm font-sans focus:outline-none focus:ring-1 focus:ring-[#C7FC02] transition-colors"
+              className="w-full pl-10 pr-4 py-3 ocean-input type-ui"
               required
               autoComplete="off"
               spellCheck="false"
@@ -198,16 +167,17 @@ export default function HeroInput({ onSubmit, loading }) {
           <button
             type="submit"
             disabled={loading}
-            className="btn-royal-shine px-6 py-3.5 rounded-lg text-sm font-semibold flex items-center justify-center gap-2 flex-shrink-0 disabled:opacity-50 font-sans"
+            className="btn-primary px-6 py-3 flex items-center justify-center gap-2 flex-shrink-0 disabled:opacity-50"
           >
             <span>Investigate Repo</span>
             <ArrowRight className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 mt-4 pt-3 border-t border-[#FEFDFE]/15 text-xs font-sans">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-xs text-[#B2C6FA] mr-1">Try:</span>
+        {/* Controls Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 mt-4 pt-3.5 border-t border-[#FEFDFE]/15 type-ui">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="type-code text-[#B2C6FA] mr-0.5">Try:</span>
             {QUICK_REPOS.map((sample) => (
               <button
                 key={sample.label}
@@ -216,11 +186,11 @@ export default function HeroInput({ onSubmit, loading }) {
                   setRepoUrl(sample.url);
                   if (sample.featured) submitUrl(sample.url);
                 }}
-                className={`text-xs px-2.5 py-1 rounded border transition-colors font-sans font-medium ${
+                className={
                   sample.featured
-                    ? 'bg-[#C7FC02] text-[#011650] border-[#C7FC02] hover:bg-[#D4FF33] font-semibold'
-                    : 'bg-[#012487] hover:bg-[#C7FC02] text-[#FEFDFE] hover:text-[#011650] border-[#FEFDFE]/15 hover:border-[#C7FC02]'
-                }`}
+                    ? 'btn-primary px-3 py-1.5 text-xs'
+                    : 'btn-secondary px-3 py-1.5 text-xs'
+                }
               >
                 {sample.label}
               </button>
@@ -229,7 +199,7 @@ export default function HeroInput({ onSubmit, loading }) {
 
           <div className="flex items-center gap-2">
             {serverConfigured && (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#012487] text-[#C7FC02] border border-[#C7FC02]/40 text-xs font-medium">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-control)] bg-[#012487] text-[#C7FC02] border border-[#C7FC02]/40 type-code">
                 <ShieldCheck className="w-3.5 h-3.5" />
                 <span>Gemini Server Key</span>
               </span>
@@ -237,22 +207,21 @@ export default function HeroInput({ onSubmit, loading }) {
             <button
               type="button"
               onClick={() => setShowKeyInput(!showKeyInput)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-xs font-medium transition-colors ${
-                hasValidKey || hasGithubToken
-                  ? 'bg-[#012487] text-[#C7FC02] border-[#C7FC02]/50'
-                  : 'bg-[#012487] text-[#FEFDFE] border-[#FEFDFE]/20 hover:border-[#C7FC02]'
+              className={`btn-secondary px-3 py-1.5 inline-flex items-center gap-1.5 text-xs ${
+                hasValidKey || hasGithubToken ? 'border-[#C7FC02]/50 text-[#C7FC02]' : ''
               }`}
             >
               {hasValidKey ? <Check className="w-3.5 h-3.5 text-[#C7FC02]" /> : <Key className="w-3.5 h-3.5" />}
               <span>{hasValidKey ? 'Keys Configured' : 'API & GitHub Keys'}</span>
-              {showKeyInput ? <ChevronUp className="w-3 h-3 ml-0.5" /> : <ChevronDown className="w-3 h-3 ml-0.5" />}
+              {showKeyInput ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
             </button>
           </div>
         </div>
 
+        {/* Origin-anchored Popover Drawer (compositor-only, no JS height tween) */}
         {showKeyInput && (
-          <div ref={keyInputContainerRef} className="mt-3 pt-3 border-t border-[#FEFDFE]/15 overflow-hidden space-y-2">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div className="popover-enter mt-3.5 pt-3.5 border-t border-[#FEFDFE]/15 space-y-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div className="relative">
                 <Key className="w-3.5 h-3.5 text-[#B2C6FA] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
@@ -260,7 +229,7 @@ export default function HeroInput({ onSubmit, loading }) {
                   value={apiKey}
                   onChange={(e) => handleApiKeyChange(e.target.value)}
                   placeholder="Gemini API key (enables full tool-calling AI agent)"
-                  className="w-full pl-9 pr-3 py-2 rounded-lg ocean-input border border-[#FEFDFE]/20 text-xs text-[#FEFDFE] placeholder-[#B2C6FA] font-mono focus:outline-none"
+                  className="w-full pl-9 pr-3 py-2 ocean-input type-code"
                   autoComplete="off"
                   spellCheck="false"
                 />
@@ -272,7 +241,7 @@ export default function HeroInput({ onSubmit, loading }) {
                   value={githubToken}
                   onChange={(e) => handleGithubTokenChange(e.target.value)}
                   placeholder="GitHub PAT (optional, session-only for opening PRs)"
-                  className="w-full pl-9 pr-3 py-2 rounded-lg ocean-input border border-[#FEFDFE]/20 text-xs text-[#FEFDFE] placeholder-[#B2C6FA] font-mono focus:outline-none"
+                  className="w-full pl-9 pr-3 py-2 ocean-input type-code"
                   autoComplete="off"
                   spellCheck="false"
                 />
@@ -286,7 +255,7 @@ export default function HeroInput({ onSubmit, loading }) {
                     handleApiKeyChange('');
                     handleGithubTokenChange('');
                   }}
-                  className="text-xs text-[#B2C6FA] hover:text-[#FEFDFE] px-2.5 py-1 rounded border border-[#FEFDFE]/15 font-sans"
+                  className="btn-secondary px-2.5 py-1 text-xs text-[#B2C6FA]"
                 >
                   Clear Keys
                 </button>
@@ -295,7 +264,7 @@ export default function HeroInput({ onSubmit, loading }) {
           </div>
         )}
 
-        {error && <p className="mt-3 text-xs text-[#FF6B6B] text-left font-medium font-sans">{error}</p>}
+        {error && <p className="mt-3 type-ui text-[#FF6B6B] font-medium">{error}</p>}
       </form>
     </div>
   );

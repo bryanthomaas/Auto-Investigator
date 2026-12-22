@@ -52,32 +52,32 @@ export default function MarkdownViewer({ content }) {
         components={{
           code: CodeBlock,
           h1: ({ children }) => (
-            <h1 className="text-2xl md:text-3xl font-bold font-display tracking-tight text-[#FEFDFE] pb-3 border-b border-[#FEFDFE]/15 mt-4 mb-4">
+            <h1 className="type-section pb-3 border-b border-[#FEFDFE]/15 mt-2 mb-4">
               {children}
             </h1>
           ),
           h2: ({ children }) => (
-            <h2 className="text-xl md:text-2xl font-semibold font-display text-[#FEFDFE] mt-6 mb-3">
+            <h2 className="type-card-title text-xl mt-6 mb-3">
               {children}
             </h2>
           ),
           h3: ({ children }) => (
-            <h3 className="text-lg font-semibold font-display text-[#C7FC02] mt-4 mb-2">
+            <h3 className="type-card-title text-[#C7FC02] mt-4 mb-2">
               {children}
             </h3>
           ),
           p: ({ children }) => (
-            <p className="text-[#E4EBFE] font-sans leading-relaxed my-3">
+            <p className="type-body my-3">
               {children}
             </p>
           ),
           ul: ({ children }) => (
-            <ul className="list-disc pl-6 space-y-2 text-[#E4EBFE] font-sans my-3">
+            <ul className="list-disc pl-6 space-y-2 type-body my-3">
               {children}
             </ul>
           ),
           ol: ({ children }) => (
-            <ol className="list-decimal pl-6 space-y-2 text-[#E4EBFE] font-sans my-3">
+            <ol className="list-decimal pl-6 space-y-2 type-body my-3">
               {children}
             </ol>
           ),

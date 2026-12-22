@@ -30,7 +30,7 @@ const FEATURES = [
   {
     icon: GitPullRequest,
     title: 'GitHub Pull Request Creation',
-    description: 'Creates branches (auto-forking when needed), commits verified fixes + tests, and opens PRs via GitHub API.',
+    description: 'Creates branches (auto-forking when needed), commits verified fixes and tests, and opens PRs via GitHub API.',
   },
 ];
 
@@ -38,8 +38,8 @@ export default function FeatureGrid() {
   return (
     <section className="w-full">
       <div className="mb-5 flex flex-col sm:flex-row sm:items-end justify-between gap-2 border-b border-[#FEFDFE]/15 pb-3">
-        <h2 className="text-2xl sm:text-3xl font-bold text-[#FEFDFE] tracking-tight font-display">Capabilities</h2>
-        <p className="text-[#E4EBFE] text-sm font-sans">
+        <h2 className="type-section">Capabilities</h2>
+        <p className="type-ui text-[#B2C6FA]">
           Backend engineering, tool-calling agent orchestration, real JVM testing, and GitHub automation.
         </p>
       </div>
@@ -48,17 +48,13 @@ export default function FeatureGrid() {
         {FEATURES.map((feature, idx) => {
           const Icon = feature.icon;
           return (
-            <div
-              key={idx}
-              data-animate="feature-card"
-              className="svz-panel p-5 rounded-xl border border-[#FEFDFE]/20 hover:border-[#C7FC02]/60 transition-colors flex flex-col justify-between bg-[#012EA8]"
-            >
+            <div key={idx} className="surface-card card-interactive p-5 flex flex-col justify-between">
               <div>
-                <div className="w-9 h-9 rounded-lg bg-[#012487] border border-[#FEFDFE]/15 flex items-center justify-center text-[#C7FC02] mb-3">
-                  <Icon className="w-4 h-4 text-[#C7FC02]" />
+                <div className="w-9 h-9 surface-well flex items-center justify-center text-[#C7FC02] mb-3.5">
+                  <Icon className="w-4 h-4" />
                 </div>
-                <h3 className="text-lg font-semibold font-display text-[#FEFDFE] mb-1.5">{feature.title}</h3>
-                <p className="text-sm text-[#E4EBFE] leading-relaxed font-sans">{feature.description}</p>
+                <h3 className="type-card-title mb-2">{feature.title}</h3>
+                <p className="type-body">{feature.description}</p>
               </div>
             </div>
           );

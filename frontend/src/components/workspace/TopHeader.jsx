@@ -23,6 +23,7 @@ export default function TopHeader({
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const searchInputRef = useRef(null);
 
+  // Keyboard shortcuts: instant focus, zero animation delay
   useEffect(() => {
     const handleKeyDown = (e) => {
       const tag = document.activeElement?.tagName;
@@ -62,16 +63,16 @@ export default function TopHeader({
       navigator.clipboard.writeText(md).catch(() => {});
     }
     setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    setTimeout(() => setCopied(false), 1800);
   };
 
   return (
-    <header className="bg-[#012487] border-b border-[#FEFDFE]/15 px-6 h-14 flex items-center justify-between gap-4 sticky top-0 z-40">
+    <header className="surface-chrome border-b border-[#FEFDFE]/15 px-5 sm:px-6 h-16 flex items-center justify-between gap-4 sticky top-0 z-40">
       <div className="flex items-center gap-3 min-w-0">
         <AutoDocLogo size={32} showWordmark={false} />
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <h2 className="text-base font-bold font-display text-[#FEFDFE] tracking-tight truncate max-w-xs">
+            <h2 className="type-card-title truncate max-w-xs">
               {report?.repo_name || 'Investigation Workspace'}
             </h2>
             {report?.repo_url && !report?.is_demo && (
@@ -85,17 +86,17 @@ export default function TopHeader({
                 <ExternalLink className="w-3.5 h-3.5" />
               </a>
             )}
-            <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded text-[11px] font-mono font-medium bg-[#012EA8] text-[#C7FC02] border border-[#C7FC02]/40">
+            <span className="hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-full type-code bg-[#012EA8] text-[#C7FC02] border border-[#C7FC02]/40">
               {report?.mode === 'ai' ? `AI Agent (${report?.llm_model || 'Gemini'})` : 'Static + JDK Mode'}
             </span>
           </div>
-          <span className="text-xs text-[#E4EBFE] font-mono">
+          <span className="type-code text-[#B2C6FA]">
             {report?.detected_framework || 'Repository Investigation'}
           </span>
         </div>
       </div>
 
-      <div className="flex-1 max-w-md relative hidden md:block rounded-lg">
+      <div className="flex-1 max-w-md relative hidden md:block">
         <Search className="w-3.5 h-3.5 text-[#B2C6FA] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
         <input
           ref={searchInputRef}
@@ -103,11 +104,11 @@ export default function TopHeader({
           value={searchQuery}
           onChange={(e) => onSearchChange(e.target.value)}
           onFocus={() => setIsSearchOpen(true)}
-          onBlur={() => setTimeout(() => setIsSearchOpen(false), 200)}
+          onBlur={() => setTimeout(() => setIsSearchOpen(false), 180)}
           placeholder="Search classes, bugs, tests, files... (Press /)"
-          className="w-full pl-9 pr-10 py-1.5 rounded-lg ocean-input border border-[#FEFDFE]/20 text-xs font-mono text-[#FEFDFE] placeholder-[#B2C6FA] focus:outline-none focus:border-[#C7FC02] transition-all"
+          className="w-full pl-9 pr-12 py-2 ocean-input type-code"
         />
-        <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5 pointer-events-none text-[10px] text-[#E4EBFE] font-mono bg-[#012EA8] border border-[#FEFDFE]/15 px-1.5 py-0.5 rounded">
+        <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5 pointer-events-none type-code text-[#E4EBFE] bg-[#012EA8] border border-[#FEFDFE]/15 px-1.5 py-0.5 rounded">
           <Command className="w-2.5 h-2.5" />
           <span>K</span>
         </div>
@@ -126,30 +127,26 @@ export default function TopHeader({
       <div className="flex items-center gap-2">
         <button
           onClick={handleCopyAll}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#012EA8] hover:bg-[#013CD3] text-xs font-medium text-[#FEFDFE] border border-[#FEFDFE]/20 transition-colors"
+          className="btn-secondary flex items-center gap-1.5 px-3 py-2"
           title="Copy full investigation report as Markdown"
         >
           {copied ? <Check className="w-3.5 h-3.5 text-[#C7FC02]" /> : <Copy className="w-3.5 h-3.5 text-[#C7FC02]" />}
-          <span className="hidden sm:inline font-mono">{copied ? 'Copied' : 'Copy MD'}</span>
+          <span className="hidden sm:inline">{copied ? 'Copied' : 'Copy MD'}</span>
         </button>
 
         {downloadUrl && (
-          <a
-            href={downloadUrl}
-            download
-            className="btn-royal-shine flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold"
-          >
+          <a href={downloadUrl} download className="btn-primary flex items-center gap-1.5 px-3.5 py-2">
             <Download className="w-3.5 h-3.5" />
-            <span className="font-sans">Download ZIP</span>
+            <span>Download ZIP</span>
           </a>
         )}
 
         <button
           onClick={onReset}
-          className="p-1.5 rounded-lg bg-[#012EA8] hover:bg-[#013CD3] text-[#E4EBFE] hover:text-[#C7FC02] border border-[#FEFDFE]/20 transition-colors"
+          className="btn-secondary p-2 text-[#E4EBFE] hover:text-[#C7FC02]"
           title="Investigate another repository"
         >
-          <RotateCcw className="w-3.5 h-3.5" />
+          <RotateCcw className="w-4 h-4" />
         </button>
       </div>
     </header>

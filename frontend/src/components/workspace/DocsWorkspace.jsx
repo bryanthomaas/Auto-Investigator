@@ -190,37 +190,37 @@ export default function DocsWorkspace({
 
           {/* 1. OVERVIEW */}
           {activeSection === 'overview' && (
-            <div className="space-y-6">
+            <div key="overview" className="panel-enter space-y-6">
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <button
                   onClick={() => setActiveSection('classes')}
-                  className="text-left svz-panel p-4 rounded-xl border border-[#FEFDFE]/20 hover:border-[#C7FC02]/60 transition-colors"
+                  className="text-left surface-card card-interactive p-5"
                 >
-                  <div className="text-xs font-mono text-[#B2C6FA]">Java Classes Indexed</div>
-                  <div className="text-3xl font-bold font-display text-[#FEFDFE] mt-1 tabular-nums">{classes.length}</div>
-                  <div className="text-xs text-[#C7FC02] font-mono mt-1">
+                  <div className="type-code text-[#B2C6FA]">Java Classes Indexed</div>
+                  <div className="text-3xl font-semibold font-display text-[#FEFDFE] mt-1 tabular-nums tracking-tight">{classes.length}</div>
+                  <div className="type-code text-[#C7FC02] mt-1">
                     {report?.java_index?.dependency_edges?.length || 0} dependency edges
                   </div>
                 </button>
 
                 <button
                   onClick={() => setActiveSection('bugs')}
-                  className="text-left svz-panel p-4 rounded-xl border border-[#FEFDFE]/20 hover:border-[#C7FC02]/60 transition-colors"
+                  className="text-left surface-card card-interactive p-5"
                 >
-                  <div className="text-xs font-mono text-[#B2C6FA]">Potential Bugs Found</div>
-                  <div className="text-3xl font-bold font-display text-[#FEFDFE] mt-1 tabular-nums">{bugs.length}</div>
-                  <div className="text-xs text-[#C7FC02] font-mono mt-1">Grounded with file:line</div>
+                  <div className="type-code text-[#B2C6FA]">Potential Bugs Found</div>
+                  <div className="text-3xl font-semibold font-display text-[#FEFDFE] mt-1 tabular-nums tracking-tight">{bugs.length}</div>
+                  <div className="type-code text-[#C7FC02] mt-1">Grounded with file:line</div>
                 </button>
 
                 <button
                   onClick={() => setActiveSection('tests')}
-                  className="text-left svz-panel p-4 rounded-xl border border-[#FEFDFE]/20 hover:border-[#C7FC02]/60 transition-colors"
+                  className="text-left surface-card card-interactive p-5"
                 >
-                  <div className="text-xs font-mono text-[#B2C6FA]">JUnit 5 Verification</div>
-                  <div className="text-3xl font-bold font-display text-[#FEFDFE] mt-1 tabular-nums">
+                  <div className="type-code text-[#B2C6FA]">JUnit 5 Verification</div>
+                  <div className="text-3xl font-semibold font-display text-[#FEFDFE] mt-1 tabular-nums tracking-tight">
                     {latestRun ? `${latestRun.passed}/${latestRun.passed + latestRun.failed + latestRun.errors}` : '0/0'}
                   </div>
-                  <div className="text-xs text-[#C7FC02] font-mono mt-1">
+                  <div className="type-code text-[#C7FC02] mt-1">
                     {firstFailingRun && verifiedPass
                       ? `Fixed ${firstFailingRun.failed + firstFailingRun.errors} failing tests`
                       : latestRun?.runner || 'No Java tests'}
@@ -229,19 +229,19 @@ export default function DocsWorkspace({
 
                 <button
                   onClick={() => setActiveSection('changes')}
-                  className="text-left svz-panel p-4 rounded-xl border border-[#FEFDFE]/20 hover:border-[#C7FC02]/60 transition-colors"
+                  className="text-left surface-card card-interactive p-5"
                 >
-                  <div className="text-xs font-mono text-[#B2C6FA]">Proposed Fixes & PR</div>
-                  <div className="text-3xl font-bold font-display text-[#FEFDFE] mt-1 tabular-nums">
+                  <div className="type-code text-[#B2C6FA]">Proposed Fixes & PR</div>
+                  <div className="text-3xl font-semibold font-display text-[#FEFDFE] mt-1 tabular-nums tracking-tight">
                     {proposedChanges.length}
                   </div>
-                  <div className="text-xs text-[#C7FC02] font-mono mt-1">
+                  <div className="type-code text-[#C7FC02] mt-1">
                     {report?.pull_request ? `PR #${report.pull_request.pr_number} Open` : verifiedPass ? 'Verified by tests' : 'Ready to inspect'}
                   </div>
                 </button>
               </div>
 
-              <div className="svz-panel p-6 rounded-xl border border-[#FEFDFE]/20">
+              <div className="surface-card p-6">
                 <MarkdownViewer content={report?.overview} />
               </div>
 
@@ -251,10 +251,10 @@ export default function DocsWorkspace({
 
           {/* 2. JAVA CLASSES & DEPENDENCIES */}
           {activeSection === 'classes' && (
-            <div className="space-y-6">
+            <div key="classes" className="panel-enter space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#FEFDFE]/15">
-                <h2 className="text-2xl font-bold font-display text-[#FEFDFE]">Java Classes & Dependency Graph</h2>
-                <span className="text-xs font-mono text-[#C7FC02]">
+                <h2 className="type-section">Java Classes & Dependency Graph</h2>
+                <span className="type-code text-[#C7FC02]">
                   Build: {report?.java_index?.build_tool}
                   {report?.java_index?.java_version ? ` · Java ${report.java_index.java_version}` : ''}
                 </span>
@@ -330,8 +330,8 @@ export default function DocsWorkspace({
 
           {/* 3. BUGS IDENTIFIED */}
           {activeSection === 'bugs' && (
-            <div className="space-y-4">
-              <h2 className="text-2xl font-bold font-display text-[#FEFDFE] pb-2 border-b border-[#FEFDFE]/15">
+            <div key="bugs" className="panel-enter space-y-4">
+              <h2 className="type-section pb-2 border-b border-[#FEFDFE]/15">
                 Potential Bugs Identified ({filteredBugs.length})
               </h2>
               {filteredBugs.length > 0 ? (
@@ -375,8 +375,8 @@ export default function DocsWorkspace({
 
           {/* 4. GENERATED TESTS & REAL JUNIT EXECUTION */}
           {activeSection === 'tests' && (
-            <div className="space-y-6">
-              <h2 className="text-2xl font-bold font-display text-[#FEFDFE] pb-2 border-b border-[#FEFDFE]/15">
+            <div key="tests" className="panel-enter space-y-6">
+              <h2 className="type-section pb-2 border-b border-[#FEFDFE]/15">
                 Unit Tests, Execution & Failure Analysis
               </h2>
 
@@ -488,9 +488,9 @@ export default function DocsWorkspace({
 
           {/* 5. PROPOSED CHANGES & PULL REQUEST STUDIO */}
           {activeSection === 'changes' && (
-            <div className="space-y-6">
+            <div key="changes" className="panel-enter space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#FEFDFE]/15">
-                <h2 className="text-2xl font-bold font-display text-[#FEFDFE]">Proposed Code Changes & Pull Request</h2>
+                <h2 className="type-section">Proposed Code Changes & Pull Request</h2>
                 {verifiedPass && (
                   <span className="inline-flex items-center gap-1.5 text-xs font-mono px-2.5 py-1 rounded bg-[#012487] text-[#C7FC02] border border-[#C7FC02]/50">
                     <CheckCircle2 className="w-3.5 h-3.5" />
@@ -650,8 +650,8 @@ export default function DocsWorkspace({
 
           {/* 6. AGENT TOOL TRACE */}
           {activeSection === 'trace' && (
-            <div className="space-y-4">
-              <h2 className="text-2xl font-bold font-display text-[#FEFDFE] pb-2 border-b border-[#FEFDFE]/15 flex items-center gap-2">
+            <div key="trace" className="panel-enter space-y-4">
+              <h2 className="type-section pb-2 border-b border-[#FEFDFE]/15 flex items-center gap-2">
                 <Terminal className="w-5 h-5 text-[#C7FC02]" />
                 <span>Agent Tool Execution Trace ({toolTrace.length} calls)</span>
               </h2>
@@ -680,10 +680,10 @@ export default function DocsWorkspace({
 
           {/* 7. REPOSITORY FILES */}
           {activeSection === 'file_tree' && (
-            <div className="space-y-4">
+            <div key="file_tree" className="panel-enter space-y-4">
               <div className="flex items-center justify-between pb-2 border-b border-[#FEFDFE]/15">
-                <h2 className="text-xl font-bold font-display text-[#FEFDFE]">Repository Files</h2>
-                <span className="text-xs font-mono text-[#C7FC02] font-semibold">Showing {filteredTree.length} files</span>
+                <h2 className="type-section">Repository Files</h2>
+                <span className="type-code text-[#C7FC02] font-semibold">Showing {filteredTree.length} files</span>
               </div>
               <div className="svz-panel rounded-xl p-4 max-h-[600px] overflow-y-auto space-y-1 font-mono text-xs bg-[#012EA8] border border-[#FEFDFE]/20">
                 {filteredTree.map((filePath, idx) => (

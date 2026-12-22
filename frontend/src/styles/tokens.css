@@ -1,74 +1,76 @@
-/* Design System Tokens
+/* Unified Design System Tokens
  * Palette: Ultramarine Cobalt (#013CD3), Ivory Foreground (#FEFDFE), Volt Accent (#C7FC02)
- * Typography: Fraunces (Display/Headings) + Familjen Grotesk (Body)
+ * Typography: Fraunces (Display) + Familjen Grotesk (UI/Body) + JetBrains Mono (Code/Metrics)
+ * Motion: Emil Kowalski / Apple Fluid Interface curves & durations
  */
 
-@import url('https://fonts.googleapis.com/css2?family=Familjen+Grotesk:ital,wght@0,400..700;1,400..700&family=Fraunces:ital,opsz,wght@0,9..144,400..700;1,9..144,400..700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap');
-
 :root {
-  /* =========================================================================
-   * 1. ULTRAMARINE COBALT RAMP (#013CD3 BASE)
-   * ========================================================================= */
-  --ocean-abyss: 1 60 211;          /* #013CD3 - Primary Background */
-  --ocean-trench: 1 46 168;         /* #012EA8 - Recessed Header / Sidebar */
-  --ocean-deep: 1 36 135;           /* #012487 - Deep Input & Code Well */
-  --ocean-surface: 1 52 186;        /* #0134BA - Raised Surface */
-  --ocean-card: 1 44 162;           /* #012CA2 - Card Surface */
-  --ocean-card-hover: 2 54 194;     /* #0236C2 - Card Hover Step */
+  /* 1. Ultramarine Cobalt Surface Ramp */
+  --ocean-abyss: 1 60 211;          /* #013CD3 - Base canvas */
+  --ocean-trench: 1 46 168;         /* #012EA8 - Elevated card */
+  --ocean-deep: 1 36 135;           /* #012487 - Chrome, inputs, code wells */
+  --ocean-surface: 1 52 186;        /* #0134BA - Hover surface */
+  --ocean-card: 1 44 162;           /* #012CA2 - Secondary panel */
+  --ocean-card-hover: 2 54 194;     /* #0236C2 - Interactive hover */
 
-  --ocean-navy: 1 60 211;
-  --ocean-cobalt: 1 46 168;
-  --ocean-midnight: 1 36 135;
+  /* 2. Volt Accent & Legacy Aliases */
+  --royal-blue: 1 60 211;
+  --royal-blue-light: 199 252 2;
+  --ocean-cyan: 199 252 2;
+  --cerulean-vibrant: 1 60 211;
+  --cerulean-light: 199 252 2;
+  --volt: #C7FC02;
+  --volt-hover: #D4FF33;
+  --ink-on-volt: #011650;
 
-  /* =========================================================================
-   * 2. VOLT ACCENT (#C7FC02) & COBALT TOKENS
-   * ========================================================================= */
-  --royal-blue: 1 60 211;           /* #013CD3 */
-  --royal-blue-light: 199 252 2;    /* #C7FC02 - Volt Accent */
-  --ocean-cyan: 199 252 2;          /* #C7FC02 - Volt Accent */
-  --cerulean-vibrant: 1 60 211;     /* #013CD3 */
-  --cerulean-light: 199 252 2;      /* #C7FC02 - Volt Accent */
+  /* 3. Foreground Text Roles */
+  --silver-bright: 254 253 254;     /* #FEFDFE - Primary ink */
+  --silver-base: 228 235 254;       /* #E4EBFE - Body copy */
+  --silver-muted: 178 198 250;      /* #B2C6FA - Secondary metadata */
+  --silver-shine: 254 253 254;
+  --silver-dark: 1 22 80;
 
-  /* Volt Accent Roles */
-  --cantaloupe: 199 252 2;          /* #C7FC02 */
-  --cantaloupe-light: 212 255 51;   /* #D4FF33 */
-  --cantaloupe-dark: 168 214 0;     /* #A8D600 */
+  /* 4. Status Accents */
+  --status-success: 199 252 2;
+  --status-warning: 251 191 36;
+  --status-error: 255 107 107;
 
-  /* =========================================================================
-   * 3. FOREGROUND TEXT ROLES (#FEFDFE PRIMARY)
-   * ========================================================================= */
-  --silver-bright: 254 253 254;     /* #FEFDFE - Primary Foreground */
-  --silver-base: 228 235 254;       /* #E4EBFE - Secondary Foreground */
-  --silver-muted: 178 198 250;      /* #B2C6FA - Muted Foreground */
-  --silver-shine: 254 253 254;      /* #FEFDFE */
-  --silver-dark: 1 22 80;           /* #011650 - High-Contrast Ink on Volt */
-
-  /* =========================================================================
-   * 4. STATUS ACCENTS
-   * ========================================================================= */
-  --status-success: 199 252 2;      /* #C7FC02 */
-  --status-warning: 199 252 2;      /* #C7FC02 */
-  --status-error: 255 107 107;      /* #FF6B6B */
-
-  /* =========================================================================
-   * 5. HAIRLINE BORDERS (Required format: rgba(...))
-   * ========================================================================= */
-  --ocean-card-border: rgba(254, 253, 254, 0.16);
-  --ocean-card-glow: rgba(199, 252, 2, 0.12);
-  --royal-blue-glow: rgba(199, 252, 2, 0.2);
+  /* 5. Hairlines & Glows */
+  --hairline: rgba(254, 253, 254, 0.16);
+  --hairline-strong: rgba(254, 253, 254, 0.26);
+  --hairline-volt: rgba(199, 252, 2, 0.55);
+  --ocean-card-border: var(--hairline);
+  --ocean-card-glow: rgba(199, 252, 2, 0.14);
+  --royal-blue-glow: rgba(199, 252, 2, 0.22);
   --royal-blue-tint: rgba(254, 253, 254, 0.08);
   --cerulean-glow: rgba(199, 252, 2, 0.18);
   --cerulean-tint: rgba(199, 252, 2, 0.12);
-  --silver-border: rgba(254, 253, 254, 0.18);
-  --silver-hairline: rgba(254, 253, 254, 0.14);
+  --silver-border: var(--hairline);
+  --silver-hairline: rgba(254, 253, 254, 0.12);
   --silver-glow: rgba(254, 253, 254, 0.05);
-  --cantaloupe-glow: rgba(199, 252, 2, 0.25);
 
-  /* =========================================================================
-   * 6. TYPOGRAPHY: FRAUNCES (HEADINGS) + FAMILJEN GROTESK (BODY)
-   * ========================================================================= */
+  /* 6. Unified Radius Scale */
+  --radius-card: 14px;
+  --radius-control: 10px;
+  --radius-chip: 8px;
+  --radius-pill: 9999px;
+
+  /* 7. Unified Type Scale (size-specific tracking & inverse leading) */
   --font-display: 'Fraunces', Georgia, serif;
-  --font-sans: 'Familjen Grotesk', 'Space Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --font-mono: 'JetBrains Mono', 'Fira Code', Menlo, Consolas, monospace;
-}
+  --font-sans: 'Familjen Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
+  --text-display-size: clamp(2.25rem, 4.4vw, 3.5rem);
+  --text-section-size: clamp(1.375rem, 2vw, 1.75rem);
+  --text-card-size: 1.0625rem;
+  --text-body-size: 0.9375rem;
+  --text-ui-size: 0.8125rem;
+  --text-code-size: 0.75rem;
+
+  /* 8. Motion Curves & Durations */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --dur-press: 120ms;
+  --dur-ui: 180ms;
+  --dur-enter: 280ms;
+}

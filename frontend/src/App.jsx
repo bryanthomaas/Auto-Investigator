@@ -37,11 +37,13 @@ export default function App() {
     }
 
     if (viewContainerRef.current && !prefersReducedMotion) {
+      // Interruptible ease-out exit (never ease-in on UI)
+      gsap.killTweensOf(viewContainerRef.current);
       gsap.to(viewContainerRef.current, {
         autoAlpha: 0,
-        y: -12,
-        duration: 0.25,
-        ease: 'power2.in',
+        y: -8,
+        duration: 0.18,
+        ease: 'power3.out',
         onComplete: () => {
           if (callback) callback();
           setViewState(nextState);
@@ -65,13 +67,13 @@ export default function App() {
           const { isReduced } = context.conditions;
           if (!viewContainerRef.current) return;
           if (isReduced) {
-            gsap.set(viewContainerRef.current, { autoAlpha: 1, y: 0 });
+            gsap.fromTo(viewContainerRef.current, { autoAlpha: 0 }, { autoAlpha: 1, duration: 0.14, ease: 'none' });
             return;
           }
           gsap.fromTo(
             viewContainerRef.current,
-            { autoAlpha: 0, y: 14 },
-            { autoAlpha: 1, y: 0, duration: 0.35, ease: 'power2.out', clearProps: 'transform' }
+            { autoAlpha: 0, y: 10 },
+            { autoAlpha: 1, y: 0, duration: 0.26, ease: 'power3.out', clearProps: 'transform' }
           );
         }
       );
@@ -92,8 +94,8 @@ export default function App() {
     if (data.status === 'COMPLETED' && data.report) {
       if (eventSource) eventSource.close();
       setProgress(100);
-      setMessage('Investigation complete! Opening workspace...');
-      setTimeout(() => transitionTo('WORKSPACE'), 450);
+      setMessage('Investigation complete. Opening workspace...');
+      setTimeout(() => transitionTo('WORKSPACE'), 350);
     } else if (data.status === 'FAILED') {
       if (eventSource) eventSource.close();
       setError(data.error || data.message || 'Investigation failed.');
@@ -101,10 +103,7 @@ export default function App() {
   };
 
   const connectEventStream = (id) => {
-    if (eventSourceRef.current) {
-      eventSourceRef.current.close();
-    }
-
+    if (eventSourceRef.current) eventSourceRef.current.close();
     const eventSource = new EventSource(`/api/job/${id}/events`);
     eventSourceRef.current = eventSource;
 
@@ -133,7 +132,6 @@ export default function App() {
     setDownloadUrl(null);
     setSavedGithubToken(githubToken || '');
 
-    // Set initial queued state synchronously BEFORE async network call to prevent GSAP race overwrites
     setStatus('QUEUED');
     setProgress(5);
     setMessage('Submitting repository to autonomous agent...');
@@ -183,9 +181,7 @@ export default function App() {
 
   useEffect(() => {
     return () => {
-      if (eventSourceRef.current) {
-        eventSourceRef.current.close();
-      }
+      if (eventSourceRef.current) eventSourceRef.current.close();
     };
   }, []);
 
@@ -204,7 +200,7 @@ export default function App() {
             onReset={handleReset}
           />
         ) : (
-          <div className="flex-1 flex flex-col justify-center items-center px-4 py-6 md:py-8 max-w-7xl mx-auto w-full">
+          <div className="flex-1 flex flex-col justify-center items-center px-5 sm:px-6 py-10 max-w-5xl mx-auto w-full">
             {viewState === 'IDLE' && <LandingPage onSubmit={startJob} loading={isSubmitting} />}
 
             {viewState === 'PROCESSING' && (
@@ -218,8 +214,9 @@ export default function App() {
               />
             )}
 
-            <footer className="mt-10 text-center text-xs text-[#B2C6FA] font-sans">
-              <p>Auto-Investigator · Autonomous Java Repository Agent</p>
+            <footer className="mt-14 pt-6 border-t border-[#FEFDFE]/15 w-full flex flex-wrap items-center justify-between gap-2 type-code text-[#B2C6FA]">
+              <span>Auto-Investigator · Autonomous Java Repository Agent</span>
+              <span>OpenJDK · JUnit 5 · Gemini Tool Calling</span>
             </footer>
           </div>
         )}

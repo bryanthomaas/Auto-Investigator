@@ -81,7 +81,7 @@ export default function DocsSearchPalette({ report, searchQuery, onSelectSection
   if (!isOpen) return null;
 
   return (
-    <div className="absolute top-full left-0 right-0 mt-2 z-50 bg-[#012487] rounded-xl border border-[#FEFDFE]/20 shadow-2xl overflow-hidden max-h-[400px] flex flex-col">
+    <div className="popover-enter absolute top-full left-0 right-0 mt-2 z-50 bg-[#012487] rounded-[var(--radius-card)] border border-[#FEFDFE]/20 shadow-2xl overflow-hidden max-h-[400px] flex flex-col">
       <div className="flex items-center justify-between px-4 py-2.5 bg-[#012EA8] border-b border-[#FEFDFE]/15 text-xs text-[#E4EBFE] font-mono">
         <div className="flex items-center gap-2">
           <Search className="w-3.5 h-3.5 text-[#C7FC02]" />

@@ -58,39 +58,35 @@ export default function MermaidViewer({ chart }) {
   };
 
   return (
-    <div className="ocean-card rounded-xl p-5 my-6 overflow-hidden bg-[#012EA8] border border-[#FEFDFE]/20">
+    <div className="surface-card p-5 my-6 overflow-hidden">
       <div className="flex items-center justify-between pb-3 mb-4 border-b border-[#FEFDFE]/15">
-        <div className="flex items-center gap-2">
-          <h4 className="text-base font-semibold font-display text-[#FEFDFE]">
-            System Architecture Flow
-          </h4>
-        </div>
+        <h4 className="type-card-title">System Architecture Flow</h4>
 
         <div className="flex items-center gap-2">
           <button
             onClick={() => setScale(s => Math.min(s + 0.15, 2))}
             title="Zoom In"
-            className="p-1.5 rounded bg-[#012487] hover:bg-[#013CD3] text-[#E4EBFE] hover:text-[#C7FC02] border border-[#FEFDFE]/15 transition-colors"
+            className="btn-secondary p-1.5"
           >
             <ZoomIn className="w-4 h-4" />
           </button>
           <button
             onClick={() => setScale(s => Math.max(s - 0.15, 0.6))}
             title="Zoom Out"
-            className="p-1.5 rounded bg-[#012487] hover:bg-[#013CD3] text-[#E4EBFE] hover:text-[#C7FC02] border border-[#FEFDFE]/15 transition-colors"
+            className="btn-secondary p-1.5"
           >
             <ZoomOut className="w-4 h-4" />
           </button>
           <button
             onClick={() => setScale(1)}
             title="Reset Zoom"
-            className="p-1.5 rounded bg-[#012487] hover:bg-[#013CD3] text-[#E4EBFE] hover:text-[#C7FC02] border border-[#FEFDFE]/15 transition-colors"
+            className="btn-secondary p-1.5"
           >
             <RotateCcw className="w-4 h-4" />
           </button>
           <button
             onClick={handleCopy}
-            className="flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded bg-[#012487] hover:bg-[#013CD3] text-[#FEFDFE] hover:text-[#C7FC02] border border-[#FEFDFE]/15 transition-colors ml-1"
+            className="btn-secondary flex items-center gap-1.5 px-2.5 py-1.5 ml-1"
           >
             {copied ? <Check className="w-3.5 h-3.5 text-[#C7FC02]" /> : <Copy className="w-3.5 h-3.5 text-[#C7FC02]" />}
             <span>{copied ? 'Copied' : 'Copy Mermaid'}</span>
