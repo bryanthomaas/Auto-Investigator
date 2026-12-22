@@ -27,6 +27,8 @@ jobs_data/
 storage/
 *_docs/
 *.zip
+.cache/
+backend/.cache/
 
 # Editor & OS
 .vscode/
