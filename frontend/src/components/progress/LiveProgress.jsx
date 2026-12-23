@@ -1,17 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ThinkingOrb } from 'thinking-orbs';
-import { Check, AlertCircle } from 'lucide-react';
+import { Check, AlertCircle, Sun, Moon } from 'lucide-react';
 import AutoDocLogo from '../common/AutoDocLogo';
+import { useTheme } from '../../context/ThemeContext';
 import { Button, Card } from '../ui/primitives';
 
-const STAGE_ORB_MAP = {
-  QUEUED: { state: 'connecting', label: 'Connecting to repository' },
-  CLONING: { state: 'connecting', label: 'Cloning repository' },
-  INDEXING: { state: 'searching', label: 'Indexing Java classes and dependencies' },
-  INVESTIGATING: { state: 'solving', label: 'Analyzing code for bugs' },
-  TESTING: { state: 'working', label: 'Compiling and running JUnit 5 tests' },
-  VERIFYING: { state: 'weaving', label: 'Verifying fixes and preparing diff' },
-  COMPLETED: { state: 'breathing', label: 'Investigation complete' },
+const STAGE_LABELS = {
+  QUEUED: 'Connecting to repository',
+  CLONING: 'Cloning repository',
+  INDEXING: 'Indexing Java classes & dependencies',
+  INVESTIGATING: 'Analyzing code for bugs',
+  TESTING: 'Compiling & running JUnit 5 tests',
+  VERIFYING: 'Verifying fixes & building report',
+  COMPLETED: 'Investigation complete',
 };
 
 const PIPELINE_STAGES = [
@@ -33,23 +34,35 @@ export default function LiveProgress({
   onReadyForWorkspace,
   onRetry,
 }) {
-  // Smoothly interpolated percentage so the progress bar glides steadily instead of jumping
-  const [displayProgress, setDisplayProgress] = useState(1);
-  const displayRef = useRef(1);
-  const targetRef = useRef(Math.max(5, progress || 5));
+  const { isDark, toggleTheme } = useTheme();
+
+  // Smoothly interpolated percentage with adaptive fast pacing
+  const [displayProgress, setDisplayProgress] = useState(2);
+  const [exiting, setExiting] = useState(false);
+  const displayRef = useRef(2);
+  const targetRef = useRef(Math.max(8, progress || 8));
   const finishedRef = useRef(false);
 
-  // Sequential paced reveal queue for live tool trace & status lines
+  // Sequential paced reveal queue + auto-scrolling activity feed
   const [visibleSteps, setVisibleSteps] = useState([]);
   const [displayedMessage, setDisplayedMessage] = useState(message || 'Preparing repository');
   const seenKeysRef = useRef(new Set());
   const pendingQueueRef = useRef([]);
+  const logScrollRef = useRef(null);
 
   useEffect(() => {
     targetRef.current = Math.max(targetRef.current, progress || 0);
   }, [progress]);
 
-  // Enqueue new stage messages & tool trace entries so they appear sequentially
+  // Smoothly scroll the activity log downward as every new event arrives
+  useEffect(() => {
+    const el = logScrollRef.current;
+    if (el) {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    }
+  }, [visibleSteps.length]);
+
+  // Enqueue stage & tool trace messages sequentially
   useEffect(() => {
     if (message && !seenKeysRef.current.has(`msg:${message}`)) {
       seenKeysRef.current.add(`msg:${message}`);
@@ -79,18 +92,18 @@ export default function LiveProgress({
     });
   }, [toolTrace]);
 
-  // Drain one log item every 300ms so text loads sequentially and remains readable
+  // Drain log queue smoothly (180ms adaptive cadence so fast runs stay snappy yet readable)
   useEffect(() => {
     const timer = setInterval(() => {
       if (pendingQueueRef.current.length === 0) return;
       const next = pendingQueueRef.current.shift();
       setDisplayedMessage(next.kind === 'tool' ? `${next.tool}: ${next.title}` : next.title);
-      setVisibleSteps((prev) => [...prev.slice(-14), next]);
-    }, 300);
+      setVisibleSteps((prev) => [...prev.slice(-24), next]);
+    }, 180);
     return () => clearInterval(timer);
   }, []);
 
-  // Continuous requestAnimationFrame percentage glide + calm creep between backend milestones
+  // Continuous requestAnimationFrame percentage glide (~1.6–2.2s smooth completion when cached/fast)
   useEffect(() => {
     if (status === 'FAILED') return;
     let rafId = 0;
@@ -102,17 +115,14 @@ export default function LiveProgress({
 
       const cur = displayRef.current;
       const rawTarget = readyToOpen ? 100 : targetRef.current;
-      // Allow gentle forward creep (up to +10% ahead of last milestone, capped at 92%) while backend works
-      const softCeiling = readyToOpen ? 100 : Math.min(92, rawTarget + 10);
+      const softCeiling = readyToOpen ? 100 : Math.min(93, rawTarget + 10);
 
       let next = cur;
       if (cur < rawTarget) {
-        // Steady paced advance: ~24% per second so 12 -> 28 -> 35 glides instead of snapping
-        const rate = readyToOpen ? 34 : 22;
+        const rate = readyToOpen ? 56 : 30;
         next = Math.min(rawTarget, cur + dt * rate);
       } else if (!readyToOpen && cur < softCeiling) {
-        // Gentle creep (~1.4% per second) so the indicator always feels alive
-        next = Math.min(softCeiling, cur + dt * 1.4);
+        next = Math.min(softCeiling, cur + dt * 2.0);
       }
 
       displayRef.current = next;
@@ -121,9 +131,10 @@ export default function LiveProgress({
 
       if (readyToOpen && rounded >= 100 && pendingQueueRef.current.length === 0 && !finishedRef.current) {
         finishedRef.current = true;
+        setExiting(true);
         setTimeout(() => {
           if (onReadyForWorkspace) onReadyForWorkspace();
-        }, 380);
+        }, 280);
         return;
       }
 
@@ -134,7 +145,7 @@ export default function LiveProgress({
     return () => cancelAnimationFrame(rafId);
   }, [status, readyToOpen, onReadyForWorkspace]);
 
-  const orbMeta = STAGE_ORB_MAP[status] || STAGE_ORB_MAP.INVESTIGATING;
+  const stageTitle = STAGE_LABELS[status] || STAGE_LABELS.INVESTIGATING;
   const stageOrder = ['CLONING', 'INDEXING', 'INVESTIGATING', 'TESTING', 'VERIFYING', 'COMPLETED'];
   const currentIdx = stageOrder.indexOf(status);
 
@@ -143,25 +154,43 @@ export default function LiveProgress({
     .replace(/^demo:\/\//i, '');
 
   return (
-    <div className="min-h-screen bg-[#FAFAFA] text-[#171717] flex flex-col">
-      <header className="h-14 border-b border-[rgba(23,23,23,0.08)] bg-[#FFFFFF] px-6 md:px-10 flex items-center justify-between">
-        <AutoDocLogo size={24} showWordmark={true} />
-        <Button variant="ghost" size="sm" onClick={onRetry}>
-          Cancel
-        </Button>
+    <div
+      className={`min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col view-enter transition-all duration-300 ${
+        exiting ? 'opacity-0 scale-[0.985]' : 'opacity-100 scale-100'
+      }`}
+    >
+      <header
+        className="h-16 border-b border-[var(--border-hairline)] px-6 md:px-10 flex items-center justify-between"
+        style={{ backgroundColor: 'var(--bg-header)' }}
+      >
+        <AutoDocLogo size={28} showWordmark={true} />
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={toggleTheme}
+            aria-label="Toggle theme"
+          >
+            {isDark ? <Sun className="w-4 h-4 text-[var(--accent-ink)]" /> : <Moon className="w-4 h-4 text-[var(--accent)]" />}
+          </Button>
+          <Button variant="secondary" size="sm" onClick={onRetry}>
+            Cancel
+          </Button>
+        </div>
       </header>
 
       <main className="flex-1 flex items-center justify-center px-6 py-10">
-        <Card className="w-full max-w-2xl p-8 md:p-10 shadow-float">
+        <Card className="w-full max-w-3xl p-8 md:p-10 shadow-float border-[var(--border-strong)]">
           {status === 'FAILED' ? (
             <div className="flex flex-col items-center text-center space-y-4">
-              <div className="w-11 h-11 rounded-full bg-[#FEF2F2] border border-[#FECACA] flex items-center justify-center text-[#DC2626]">
-                <AlertCircle className="w-5 h-5" strokeWidth={1.75} />
+              <div className="w-14 h-14 rounded-full bg-[var(--negative-soft)] border border-[var(--negative-border)] flex items-center justify-center text-[var(--negative)]">
+                <AlertCircle className="w-7 h-7" strokeWidth={1.75} />
               </div>
-              <h2 className="text-[24px] leading-[1.2] tracking-[-0.02em] font-medium text-[#171717]">
+              <h2 className="text-[26px] leading-[1.2] tracking-[-0.02em] font-semibold text-[var(--text-primary)]">
                 Investigation failed
               </h2>
-              <p className="text-[14px] text-[#525252] max-w-md">
+              <p className="text-[15px] text-[var(--text-secondary)] max-w-lg">
                 {error || message || 'An unexpected error occurred while investigating this repository.'}
               </p>
               <Button variant="primary" size="md" onClick={onRetry}>
@@ -170,44 +199,47 @@ export default function LiveProgress({
             </div>
           ) : (
             <div className="space-y-8">
-              {/* Top: ThinkingOrb + Big Tabular Percentage + Current Sequential Line */}
-              <div className="flex flex-col sm:flex-row items-center gap-6">
-                <div className="w-24 h-24 rounded-[16px] bg-[#F4F4F5] border border-[rgba(23,23,23,0.08)] flex items-center justify-center flex-shrink-0">
-                  <ThinkingOrb
-                    state={orbMeta.state}
-                    size={64}
-                    theme="light"
-                    color="#2563EB"
-                    speed={status === 'COMPLETED' ? 0.85 : 1.1}
-                    aria-label={`${orbMeta.label} (${displayProgress}%)`}
-                  />
+              {/* Prominent Oversized Single-Style ThinkingOrb Hero */}
+              <div className="flex flex-col sm:flex-row items-center gap-7">
+                <div className="w-44 h-44 rounded-[24px] bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center flex-shrink-0 overflow-hidden">
+                  <div className="scale-[2.15] flex items-center justify-center">
+                    <ThinkingOrb
+                      state="weaving"
+                      size={64}
+                      theme={isDark ? 'dark' : 'light'}
+                      speed={status === 'COMPLETED' ? 0.8 : 1.1}
+                      aria-label={`${stageTitle} (${displayProgress}%)`}
+                    />
+                  </div>
                 </div>
 
-                <div className="flex-1 text-center sm:text-left min-w-0 space-y-1.5">
-                  <div className="flex flex-wrap items-baseline justify-center sm:justify-between gap-2">
-                    <h2 className="text-[24px] leading-[1.2] tracking-[-0.02em] font-medium text-[#171717]">
-                      {orbMeta.label}
+                <div className="flex-1 text-center sm:text-left min-w-0 space-y-2">
+                  <div className="flex flex-wrap items-baseline justify-center sm:justify-between gap-3">
+                    <h2 className="text-[26px] sm:text-[28px] leading-[1.15] tracking-[-0.025em] font-semibold text-[var(--text-primary)]">
+                      {stageTitle}
                     </h2>
-                    <span className="text-[28px] leading-none font-mono font-medium text-[#171717] tabular">
+                    <span className="text-[36px] leading-none font-mono font-semibold text-[var(--accent)] tabular">
                       {displayProgress}%
                     </span>
                   </div>
                   {shortRepo && (
-                    <div className="text-[13px] font-mono text-[#737373] truncate">{shortRepo}</div>
+                    <div className="text-[14.5px] font-mono font-medium text-[var(--accent-ink)] truncate">
+                      {shortRepo}
+                    </div>
                   )}
                   <p
                     key={displayedMessage}
-                    className="step-reveal text-[14px] text-[#525252] truncate pt-1"
+                    className="step-reveal text-[15px] text-[var(--text-secondary)] truncate pt-1"
                   >
                     {displayedMessage}
                   </p>
                 </div>
               </div>
 
-              {/* Thin Smooth Progress Bar */}
-              <div className="h-1.5 w-full bg-[#F4F4F5] rounded-full overflow-hidden">
+              {/* Bold Blue Progress Bar */}
+              <div className="h-2 w-full bg-[var(--bg-subtle)] rounded-full overflow-hidden">
                 <div
-                  className="h-full bg-[#171717] rounded-full transition-[width] duration-150 ease-out"
+                  className="h-full bg-[var(--accent)] rounded-full transition-[width] duration-150 ease-out"
                   style={{ width: `${displayProgress}%` }}
                 />
               </div>
@@ -218,25 +250,25 @@ export default function LiveProgress({
                   const isDone = status === 'COMPLETED' || currentIdx > idx;
                   const isActive = currentIdx === idx && status !== 'COMPLETED';
                   return (
-                    <div key={st.key} className="flex flex-col items-center gap-1.5 text-center">
+                    <div key={st.key} className="flex flex-col items-center gap-2 text-center">
                       <div
-                        className={`w-7 h-7 rounded-full flex items-center justify-center text-[12px] font-mono border transition-colors duration-200 ${
+                        className={`w-8 h-8 rounded-full flex items-center justify-center text-[13px] font-mono border transition-colors duration-200 ${
                           isDone
-                            ? 'bg-[#171717] text-white border-[#171717]'
+                            ? 'bg-[var(--accent)] text-white border-[var(--accent)] font-semibold'
                             : isActive
-                            ? 'bg-[#EFF6FF] text-[#2563EB] border-[#2563EB] font-medium'
-                            : 'bg-[#FFFFFF] text-[#737373] border-[rgba(23,23,23,0.12)]'
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)] border-[var(--accent)] font-semibold'
+                            : 'bg-[var(--bg-surface)] text-[var(--text-muted)] border-[var(--border-strong)]'
                         }`}
                       >
-                        {isDone ? <Check className="w-3.5 h-3.5" strokeWidth={2} /> : idx + 1}
+                        {isDone ? <Check className="w-4 h-4" strokeWidth={2.25} /> : idx + 1}
                       </div>
                       <span
-                        className={`text-[12px] ${
+                        className={`text-[13px] ${
                           isActive
-                            ? 'text-[#171717] font-medium'
+                            ? 'text-[var(--accent-ink)] font-semibold'
                             : isDone
-                            ? 'text-[#525252]'
-                            : 'text-[#737373]'
+                            ? 'text-[var(--text-primary)] font-medium'
+                            : 'text-[var(--text-muted)]'
                         }`}
                       >
                         {st.label}
@@ -246,27 +278,39 @@ export default function LiveProgress({
                 })}
               </div>
 
-              {/* Sequential Paced Activity Feed */}
-              <div className="bg-[#F7F7F8] border border-[rgba(23,23,23,0.08)] rounded-[10px] p-4">
-                <div className="flex items-center justify-between text-[12px] font-mono text-[#737373] pb-2.5 mb-2.5 border-b border-[rgba(23,23,23,0.08)]">
-                  <span>Activity log</span>
-                  <span className="tabular">{visibleSteps.length} events</span>
+              {/* Auto-Scrolling Live Activity Feed */}
+              <div className="bg-[var(--bg-subtle)] border border-[var(--border-hairline)] rounded-[12px] p-4">
+                <div className="flex items-center justify-between text-[13px] font-mono text-[var(--text-muted)] pb-2.5 mb-2.5 border-b border-[var(--border-hairline)]">
+                  <span className="font-semibold text-[var(--text-primary)]">Live activity</span>
+                  <span className="tabular text-[var(--accent-ink)] font-medium">
+                    {visibleSteps.length} events
+                  </span>
                 </div>
-                <div className="h-44 overflow-y-auto space-y-2 font-mono text-[12px]">
+                <div
+                  ref={logScrollRef}
+                  className="h-44 overflow-y-auto space-y-2 font-mono text-[13px] pr-1"
+                >
                   {visibleSteps.length === 0 ? (
-                    <div className="text-[#737373]">Initializing investigation pipeline...</div>
+                    <div className="text-[var(--text-muted)]">Initializing investigation pipeline...</div>
                   ) : (
                     visibleSteps.map((item) => (
-                      <div key={item.id} className="step-reveal flex items-start gap-2.5 text-[#525252]">
-                        <span className="text-[#2563EB] flex-shrink-0 tabular">
-                          {item.kind === 'tool' ? `#${item.step}` : '•'}
+                      <div
+                        key={item.id}
+                        className="step-reveal flex items-start gap-2.5 text-[var(--text-secondary)]"
+                      >
+                        <span className="text-[var(--accent)] font-semibold flex-shrink-0 tabular">
+                          {item.kind === 'tool' ? `#${item.step}` : '▸'}
                         </span>
                         {item.kind === 'tool' && (
-                          <span className="text-[#171717] font-medium flex-shrink-0">{item.tool}</span>
+                          <span className="text-[var(--text-primary)] font-semibold flex-shrink-0">
+                            {item.tool}
+                          </span>
                         )}
                         <span className="truncate flex-1">{item.title}</span>
                         {item.durationMs !== undefined && (
-                          <span className="text-[#737373] flex-shrink-0 tabular">{item.durationMs}ms</span>
+                          <span className="text-[var(--text-muted)] flex-shrink-0 tabular">
+                            {item.durationMs}ms
+                          </span>
                         )}
                       </div>
                     ))

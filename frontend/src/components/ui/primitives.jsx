@@ -3,19 +3,19 @@ import { cn } from '../../lib/cn';
 
 const BUTTON_VARIANTS = {
   primary:
-    'bg-[#171717] text-white hover:bg-[#2E2E2E] border border-[#171717] shadow-card',
+    'bg-[var(--cta-bg)] text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] border border-[var(--cta-bg)] shadow-card font-semibold',
   secondary:
-    'bg-[#FFFFFF] text-[#171717] hover:bg-[#F4F4F5] border border-[rgba(23,23,23,0.12)] shadow-card',
+    'bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] border border-[var(--border-strong)] shadow-card font-medium',
   ghost:
-    'bg-transparent text-[#525252] hover:text-[#171717] hover:bg-[#F4F4F5] border border-transparent',
+    'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] border border-transparent font-medium',
   accent:
-    'bg-[#2563EB] text-white hover:bg-[#1D4ED8] border border-[#2563EB] shadow-card',
+    'bg-[var(--accent-soft)] text-[var(--accent-ink)] hover:border-[var(--accent)] border border-[var(--accent-border)] font-semibold',
 };
 
 const BUTTON_SIZES = {
-  sm: 'h-8 px-3 text-[13px] rounded-[8px]',
-  md: 'h-9 px-4 text-[14px] rounded-[8px]',
-  lg: 'h-12 px-5 text-[15px] rounded-[10px]',
+  sm: 'h-9 px-3.5 text-[13.5px] rounded-[8px]',
+  md: 'h-10 px-4 text-[14.5px] rounded-[9px]',
+  lg: 'h-12 px-6 text-[15.5px] rounded-[10px]',
 };
 
 export function Button({
@@ -28,7 +28,7 @@ export function Button({
   return (
     <button
       className={cn(
-        'pressable inline-flex items-center justify-center gap-2 font-medium whitespace-nowrap disabled:opacity-45 disabled:pointer-events-none select-none',
+        'pressable inline-flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-45 disabled:pointer-events-none select-none',
         BUTTON_VARIANTS[variant],
         BUTTON_SIZES[size],
         className
@@ -44,7 +44,7 @@ export function Card({ className, children, ...props }) {
   return (
     <div
       className={cn(
-        'bg-[#FFFFFF] border border-[rgba(23,23,23,0.08)] rounded-[12px] shadow-card',
+        'bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[12px] shadow-card',
         className
       )}
       {...props}
@@ -55,18 +55,18 @@ export function Card({ className, children, ...props }) {
 }
 
 const BADGE_TONES = {
-  neutral: 'bg-[#F4F4F5] text-[#525252] border-[rgba(23,23,23,0.08)]',
-  accent: 'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]',
-  positive: 'bg-[#F0FDF4] text-[#15803D] border-[#BBF7D0]',
-  negative: 'bg-[#FEF2F2] text-[#B91C1C] border-[#FECACA]',
-  warning: 'bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]',
+  neutral: 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] border-[var(--border-hairline)]',
+  accent: 'bg-[var(--accent-soft)] text-[var(--accent-ink)] border-[var(--accent-border)]',
+  positive: 'bg-[var(--positive-soft)] text-[var(--positive-ink)] border-[var(--positive-border)]',
+  negative: 'bg-[var(--negative-soft)] text-[var(--negative-ink)] border-[var(--negative-border)]',
+  warning: 'bg-[var(--warning-soft)] text-[var(--warning-ink)] border-[var(--warning-border)]',
 };
 
 export function Badge({ tone = 'neutral', className, children }) {
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1.5 px-2 py-0.5 text-[12px] leading-4 font-mono border rounded-[6px]',
+        'inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[12.5px] leading-5 font-mono font-medium border rounded-[6px]',
         BADGE_TONES[tone],
         className
       )}
@@ -80,7 +80,7 @@ export function Keycap({ children, className }) {
   return (
     <kbd
       className={cn(
-        'inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 text-[11px] font-mono text-[#737373] bg-[#F4F4F5] border border-[rgba(23,23,23,0.12)] rounded-[4px]',
+        'inline-flex items-center justify-center min-w-[22px] h-5 px-1.5 text-[11.5px] font-mono text-[var(--text-muted)] bg-[var(--bg-subtle)] border border-[var(--border-strong)] rounded-[4px]',
         className
       )}
     >
@@ -91,20 +91,22 @@ export function Keycap({ children, className }) {
 
 export function PageHeader({ title, repoName, meta, actions }) {
   return (
-    <div className="flex flex-wrap items-end justify-between gap-4 pb-6 mb-6 border-b border-[rgba(23,23,23,0.08)]">
-      <div className="space-y-1">
-        <h1 className="text-[32px] leading-[1.15] tracking-[-0.025em] font-medium text-[#171717]">
+    <div className="flex flex-wrap items-end justify-between gap-4 pb-6 mb-6 border-b border-[var(--border-hairline)]">
+      <div className="space-y-1.5">
+        <h1 className="text-[34px] leading-[1.12] tracking-[-0.028em] font-semibold text-[var(--text-primary)]">
           {title}
         </h1>
         {(repoName || meta) && (
-          <div className="flex flex-wrap items-center gap-2 text-[14px] text-[#525252]">
-            {repoName && <span className="font-mono text-[#171717] font-medium">{repoName}</span>}
-            {repoName && meta && <span className="text-[#A3A3A3]">·</span>}
+          <div className="flex flex-wrap items-center gap-2.5 text-[15px] text-[var(--text-secondary)]">
+            {repoName && (
+              <span className="font-mono text-[var(--accent-ink)] font-semibold">{repoName}</span>
+            )}
+            {repoName && meta && <span className="text-[var(--text-muted)]">·</span>}
             {meta && <span>{meta}</span>}
           </div>
         )}
       </div>
-      {actions && <div className="flex items-center gap-2">{actions}</div>}
+      {actions && <div className="flex items-center gap-2.5">{actions}</div>}
     </div>
   );
 }

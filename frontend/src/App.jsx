@@ -17,6 +17,13 @@ export default function App() {
   const [report, setReport] = useState(null);
   const [toolTrace, setToolTrace] = useState([]);
   const [prPreview, setPrPreview] = useState(null);
+  const [savedApiKey, setSavedApiKey] = useState(() => {
+    try {
+      return (localStorage.getItem('user_gemini_api_key') || '').trim();
+    } catch {
+      return '';
+    }
+  });
   const [savedGithubToken, setSavedGithubToken] = useState('');
 
   const eventSourceRef = useRef(null);
@@ -73,6 +80,7 @@ export default function App() {
     setReport(null);
     setPrPreview(null);
     setDownloadUrl(null);
+    if (apiKey !== undefined) setSavedApiKey(apiKey || '');
     setSavedGithubToken(githubToken || '');
 
     setStatus('QUEUED');
@@ -108,6 +116,17 @@ export default function App() {
     setReport((prev) => (prev ? { ...prev, pull_request: prResult } : prev));
   };
 
+  const handleUpdateApiKey = useCallback((nextKey) => {
+    const clean = (nextKey || '').trim().replace(/\s+/g, '');
+    setSavedApiKey(clean);
+    try {
+      if (clean) localStorage.setItem('user_gemini_api_key', clean);
+      else localStorage.removeItem('user_gemini_api_key');
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
   const handleReset = () => {
     if (eventSourceRef.current) {
       eventSourceRef.current.close();
@@ -135,10 +154,13 @@ export default function App() {
   if (viewState === 'WORKSPACE' && report) {
     return (
       <DocsWorkspace
+        key="workspace"
         jobId={jobId}
         report={report}
         prPreview={prPreview}
         downloadUrl={downloadUrl}
+        apiKey={savedApiKey}
+        onUpdateApiKey={handleUpdateApiKey}
         defaultGithubToken={savedGithubToken}
         onPrCreated={handlePrCreated}
         onReset={handleReset}
@@ -149,6 +171,7 @@ export default function App() {
   if (viewState === 'PROCESSING') {
     return (
       <LiveProgress
+        key="processing"
         repoTarget={repoTarget}
         status={status}
         progress={progress}
@@ -162,5 +185,5 @@ export default function App() {
     );
   }
 
-  return <LandingPage onSubmit={startJob} loading={isSubmitting} />;
+  return <LandingPage key="landing" onSubmit={startJob} loading={isSubmitting} />;
 }

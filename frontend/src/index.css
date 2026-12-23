@@ -6,8 +6,8 @@
 
 @layer base {
   html {
-    color-scheme: light;
     font-size: 16px;
+    background-color: var(--bg-canvas);
   }
 
   html,
@@ -18,12 +18,13 @@
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     font-family: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-    font-size: 15px;
-    line-height: 1.5;
+    font-size: 15.5px;
+    line-height: 1.55;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
     overflow-x: clip;
+    transition: background-color 220ms var(--ease-ui), color 220ms var(--ease-ui);
   }
 
   *:focus-visible {
@@ -38,31 +39,41 @@
   }
 
   .shadow-card {
-    box-shadow: 0 1px 2px rgba(23, 23, 23, 0.05);
+    box-shadow: var(--shadow-card);
   }
 
   .shadow-float {
-    box-shadow: 0 8px 24px rgba(23, 23, 23, 0.08);
+    box-shadow: var(--shadow-float);
   }
 
+  /* Use fill-mode: backwards so transform clears cleanly after animation (never traps fixed portals) */
   .panel-enter {
-    animation: panel-rise var(--dur-med) var(--ease-ui) both;
+    animation: panel-rise var(--dur-med) var(--ease-ui) backwards;
+  }
+
+  .view-enter {
+    animation: view-crossfade var(--dur-enter) var(--ease-ui) backwards;
   }
 
   .popover-enter {
     transform-origin: top right;
-    animation: popover-drop 180ms var(--ease-ui) both;
+    animation: popover-drop 180ms var(--ease-ui) backwards;
   }
 
   .step-reveal {
-    animation: step-fade 280ms var(--ease-ui) both;
+    animation: step-fade 260ms var(--ease-ui) backwards;
+  }
+
+  .cta-pulse {
+    animation: cta-ring 900ms var(--ease-ui) 1;
   }
 
   .pressable {
     transition: transform var(--dur-fast) var(--ease-ui),
       background-color var(--dur-fast) ease,
       border-color var(--dur-fast) ease,
-      color var(--dur-fast) ease;
+      color var(--dur-fast) ease,
+      box-shadow var(--dur-fast) ease;
   }
 
   .pressable:active:not(:disabled) {
@@ -73,7 +84,18 @@
 @keyframes panel-rise {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes view-crossfade {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
   }
   to {
     opacity: 1;
@@ -95,11 +117,23 @@
 @keyframes step-fade {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+@keyframes cta-ring {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent);
+  }
+  65% {
+    box-shadow: 0 0 0 10px color-mix(in srgb, var(--accent) 0%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
   }
 }
 
@@ -114,10 +148,15 @@
 
 @media (prefers-reduced-motion: reduce) {
   .panel-enter,
+  .view-enter,
   .popover-enter,
   .step-reveal {
     animation-name: fade-only;
     animation-duration: 140ms;
+  }
+
+  .cta-pulse {
+    animation: none;
   }
 
   .pressable:active {
@@ -125,7 +164,7 @@
   }
 }
 
-/* Quiet light scrollbar */
+/* Theme-aware quiet scrollbar */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
@@ -134,9 +173,9 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(23, 23, 23, 0.14);
+  background: var(--border-strong);
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(23, 23, 23, 0.28);
+  background: var(--text-muted);
 }

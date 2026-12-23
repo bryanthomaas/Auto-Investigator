@@ -1,40 +1,149 @@
-/* Light Editorial Paper Design Tokens (unslop Light Graphite ramp) */
+/* Light Editorial Paper + OLED HDR Display-P3 Design Tokens */
 
-:root {
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+
   /* Surfaces */
   --bg-canvas: #FAFAFA;
   --bg-surface: #FFFFFF;
-  --bg-subtle: #F4F4F5;
-  --bg-sidebar: #F7F7F8;
+  --bg-subtle: #F3F4F6;
+  --bg-sidebar: #F6F7F9;
+  --bg-elevated: #FFFFFF;
+  --bg-header: rgba(255, 255, 255, 0.92);
+  --bg-overlay: rgba(15, 23, 42, 0.48);
 
-  /* Ink Roles (3 roles only) */
-  --text-primary: #171717;
-  --text-secondary: #525252;
-  --text-muted: #737373;
+  /* Ink Roles */
+  --text-primary: #111318;
+  --text-secondary: #475060;
+  --text-muted: #687385;
 
   /* Hairlines */
-  --border-hairline: rgba(23, 23, 23, 0.08);
-  --border-strong: rgba(23, 23, 23, 0.16);
+  --border-hairline: rgba(17, 19, 24, 0.09);
+  --border-strong: rgba(17, 19, 24, 0.18);
 
-  /* Single Accent + Restrained Semantics */
+  /* Primary Blue Focal Accent + Restrained Semantics */
   --accent: #2563EB;
-  --accent-soft: rgba(37, 99, 235, 0.08);
+  --accent-hover: #1D4ED8;
+  --accent-soft: #EFF6FF;
+  --accent-border: #BFDBFE;
+  --accent-ink: #1D4ED8;
+
   --positive: #16A34A;
   --positive-soft: #F0FDF4;
+  --positive-border: #BBF7D0;
+  --positive-ink: #15803D;
+
   --negative: #DC2626;
   --negative-soft: #FEF2F2;
+  --negative-border: #FECACA;
+  --negative-ink: #B91C1C;
+
   --warning: #D97706;
   --warning-soft: #FFFBEB;
+  --warning-border: #FDE68A;
+  --warning-ink: #B45309;
 
-  /* Radii (nested scale) */
+  --cta-bg: #2563EB;
+  --cta-hover: #1D4ED8;
+  --cta-ink: #FFFFFF;
+
+  --dot-grid: rgba(17, 19, 24, 0.085);
+  --shadow-card: 0 1px 2px rgba(17, 19, 24, 0.05);
+  --shadow-float: 0 12px 32px rgba(17, 19, 24, 0.09);
+
+  /* Radii */
   --radius-tag: 6px;
   --radius-control: 8px;
   --radius-card: 12px;
   --radius-panel: 16px;
 
-  /* Motion (single easing curve across entire app) */
+  /* Motion */
   --ease-ui: cubic-bezier(0.22, 1, 0.36, 1);
   --dur-fast: 140ms;
-  --dur-med: 200ms;
-  --dur-enter: 320ms;
+  --dur-med: 220ms;
+  --dur-enter: 340ms;
+}
+
+/* OLED True Black Dark Mode */
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* True #000000 OLED canvas + crisp low-luminance surfaces */
+  --bg-canvas: #000000;
+  --bg-surface: #0A0A0D;
+  --bg-subtle: #141419;
+  --bg-sidebar: #050507;
+  --bg-elevated: #111116;
+  --bg-header: rgba(0, 0, 0, 0.88);
+  --bg-overlay: rgba(0, 0, 0, 0.78);
+
+  /* High-legibility OLED Ink */
+  --text-primary: #F8FAFC;
+  --text-secondary: #B7C0CE;
+  --text-muted: #7F8999;
+
+  /* Crisp Hairlines */
+  --border-hairline: rgba(255, 255, 255, 0.11);
+  --border-strong: rgba(255, 255, 255, 0.22);
+
+  /* Vivid Blue Focal Accent on OLED */
+  --accent: #3B82F6;
+  --accent-hover: #60A5FA;
+  --accent-soft: rgba(59, 130, 246, 0.15);
+  --accent-border: rgba(96, 165, 250, 0.38);
+  --accent-ink: #60A5FA;
+
+  --positive: #22C55E;
+  --positive-soft: rgba(34, 197, 94, 0.13);
+  --positive-border: rgba(74, 222, 128, 0.34);
+  --positive-ink: #4ADE80;
+
+  --negative: #F87171;
+  --negative-soft: rgba(239, 68, 68, 0.14);
+  --negative-border: rgba(248, 113, 113, 0.36);
+  --negative-ink: #FCA5A5;
+
+  --warning: #FBBF24;
+  --warning-soft: rgba(245, 158, 11, 0.14);
+  --warning-border: rgba(251, 191, 36, 0.36);
+  --warning-ink: #FCD34D;
+
+  --cta-bg: #2563EB;
+  --cta-hover: #3B82F6;
+  --cta-ink: #FFFFFF;
+
+  --dot-grid: rgba(255, 255, 255, 0.085);
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.04);
+  --shadow-float: 0 18px 48px rgba(0, 0, 0, 0.85);
+}
+
+/* HDR / Wide-Gamut Display-P3 Color Optimization for Modern OLED & Retina Panels */
+@supports (color: color(display-p3 1 1 1)) {
+  :root,
+  [data-theme='light'] {
+    --accent: color(display-p3 0.12 0.38 0.96);
+    --accent-hover: color(display-p3 0.08 0.30 0.86);
+    --accent-ink: color(display-p3 0.09 0.31 0.88);
+    --cta-bg: color(display-p3 0.12 0.38 0.96);
+    --cta-hover: color(display-p3 0.08 0.30 0.86);
+    --positive: color(display-p3 0.10 0.65 0.28);
+    --negative: color(display-p3 0.88 0.14 0.16);
+  }
+
+  [data-theme='dark'] {
+    --accent: color(display-p3 0.22 0.56 1);
+    --accent-hover: color(display-p3 0.36 0.68 1);
+    --accent-ink: color(display-p3 0.42 0.72 1);
+    --accent-soft: color(display-p3 0.22 0.56 1 / 0.16);
+    --accent-border: color(display-p3 0.32 0.64 1 / 0.42);
+    --cta-bg: color(display-p3 0.18 0.50 1);
+    --cta-hover: color(display-p3 0.28 0.60 1);
+    --positive: color(display-p3 0.16 0.84 0.40);
+    --positive-ink: color(display-p3 0.34 0.92 0.52);
+    --negative: color(display-p3 1 0.34 0.34);
+    --negative-ink: color(display-p3 1 0.56 0.56);
+    --warning: color(display-p3 1 0.76 0.14);
+    --warning-ink: color(display-p3 1 0.84 0.34);
+  }
 }
