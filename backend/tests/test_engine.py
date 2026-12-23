@@ -15,6 +15,7 @@ if str(BACKEND_DIR) not in sys.path:
 from engine.agent import (
     _extract_interaction_output,
     _run_gemini_loop,
+    _sanitize_api_key,
     analyze_method_with_ai,
     ask_codebase_question,
     review_pull_request_with_ai,
@@ -701,3 +702,9 @@ def test_github_pr_url_encodes_paths():
     )
     assert pr.pr_number == 7
     assert any("/contents/src/My%20File%20%231.java" in raw for _, raw in requested_paths)
+
+
+def test_sanitize_api_key_strips_env_prefix_and_quotes():
+    assert _sanitize_api_key('  GEMINI_API_KEY="AIzaTest12345"  ') == "AIzaTest12345"
+    assert _sanitize_api_key("export GOOGLE_API_KEY='AIzaKey99'") == "AIzaKey99"
+    assert _sanitize_api_key("Bearer AIzaBearer77\n") == "AIzaBearer77"

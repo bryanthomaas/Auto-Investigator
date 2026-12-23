@@ -6,6 +6,15 @@ import useDialogFocus from '../../hooks/useDialogFocus';
 import { useToast } from '../../context/ToastContext';
 import { Button, Badge } from '../ui/primitives';
 
+function sanitizeKeyInput(raw) {
+  return (raw || '')
+    .trim()
+    .replace(/^(?:export\s+)?(?:GEMINI_API_KEY|GOOGLE_API_KEY|API_KEY|GITHUB_TOKEN)\s*=\s*/i, '')
+    .replace(/^Bearer\s+/i, '')
+    .replace(/^["'`]+|["'`]+$/g, '')
+    .replace(/\s+/g, '');
+}
+
 export default function ApiKeysModal({
   isOpen,
   onClose,
@@ -46,8 +55,9 @@ export default function ApiKeysModal({
   if (!isOpen) return null;
 
   const commitGemini = async (raw) => {
-    const clean = (raw || '').trim().replace(/\s+/g, '');
+    const clean = sanitizeKeyInput(raw);
     if (!clean || validatingGemini) return;
+    setDraftGemini(clean);
     setGeminiError('');
     setValidatingGemini(true);
     try {
@@ -63,7 +73,7 @@ export default function ApiKeysModal({
           title: 'Gemini API key rejected',
           message: msg,
           tone: 'error',
-          duration: 5000,
+          duration: 6000,
         });
       }
     } catch (err) {
@@ -73,7 +83,7 @@ export default function ApiKeysModal({
         title: 'Key verification failed',
         message: msg,
         tone: 'error',
-        duration: 5000,
+        duration: 6000,
       });
     } finally {
       setValidatingGemini(false);
@@ -81,7 +91,7 @@ export default function ApiKeysModal({
   };
 
   const commitGithub = (raw) => {
-    const clean = (raw || '').trim().replace(/\s+/g, '');
+    const clean = sanitizeKeyInput(raw);
     if (!clean) return;
     onSaveGithubToken(clean);
     setDraftGithub('');
@@ -194,10 +204,10 @@ export default function ApiKeysModal({
                       if (geminiError) setGeminiError('');
                     }}
                     onPaste={(e) => {
-                      const pasted = e.clipboardData.getData('text');
-                      if (pasted && pasted.trim().length >= 10) {
+                      const pasted = sanitizeKeyInput(e.clipboardData.getData('text'));
+                      if (pasted && pasted.length >= 10) {
                         e.preventDefault();
-                        setDraftGemini(pasted.trim());
+                        setDraftGemini(pasted);
                         commitGemini(pasted);
                       }
                     }}

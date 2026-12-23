@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import re
 import subprocess
@@ -7,6 +8,8 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from google import genai
+
+logger = logging.getLogger(__name__)
 
 from config import settings
 from engine.java_index import run_static_bug_scan
@@ -159,6 +162,27 @@ def _should_try_fallback_model(exc: Exception) -> bool:
     )
 
 
+def _sanitize_api_key(raw: Optional[str]) -> str:
+    """Strip common copy-paste artifacts (env prefixes, quotes, whitespace) without altering key characters."""
+    s = (raw or "").strip()
+    s = re.sub(r"^(?:export\s+)?(?:GEMINI_API_KEY|GOOGLE_API_KEY|API_KEY)\s*=\s*", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"^Bearer\s+", "", s, flags=re.IGNORECASE)
+    s = s.strip().strip("\"'`").strip()
+    s = re.sub(r"\s+", "", s)
+    return s
+
+
+def _extract_safe_error_detail(exc: Exception, secret_key: str = "") -> str:
+    """Return concise diagnostic message from Google SDK error while ensuring the key is never echoed."""
+    raw = str(exc)
+    if secret_key:
+        raw = raw.replace(secret_key, "***")
+    msg_match = re.search(r"""['"]message['"]\s*:\s*['"]([^'"]{4,220})['"]""", raw)
+    if msg_match:
+        return msg_match.group(1).strip()
+    return raw.strip()[:220]
+
+
 def _build_model_chain(primary: Optional[str] = None) -> List[str]:
     """Ordered model failover chain so 503 demand spikes fail over quickly."""
     candidates = [
@@ -194,36 +218,64 @@ def verify_gemini_availability(
     model_name: Optional[str] = None,
 ) -> Tuple[bool, str, Optional[str]]:
     """
-    Validates a Gemini API key against the lightweight models.list control-plane endpoint (~200ms),
-    avoiding slow inference retries and 503 demand spikes on individual models.
+    Validates a Gemini API key rapidly (~200-500ms):
+    1. Tries lightweight `models.list(page_size=1)` first (zero generation quota, immune to 503 inference spikes).
+    2. If `models.list` fails (e.g. key scoped only to v1beta/interactions), falls back to a fast `interactions.create`
+       probe on low-demand fallback models (`gemini-3.5-flash-lite` / `gemini-flash-latest`) with `attempts=1`.
+    3. Surfaces Google's exact sanitized error message instead of hiding why a key was rejected.
     """
-    key = (api_key or settings.gemini_api_key or "").strip()
+    key = _sanitize_api_key(api_key or settings.gemini_api_key)
     if not key or key.lower() == "placeholder":
         return False, "No Gemini API key configured. Static analysis & JUnit execution still work locally.", "NO_KEY"
 
     target = model_name or settings.gemini_model
-    try:
-        client = _new_gemini_client(key, fast_fail=True)
-        if hasattr(client, "models") and hasattr(client.models, "list"):
+    client = _new_gemini_client(key, fast_fail=True)
+
+    # 1. Fast control-plane check via models.list
+    list_exc: Optional[Exception] = None
+    if hasattr(client, "models") and hasattr(client.models, "list"):
+        try:
             next(iter(client.models.list(config={"page_size": 1})), None)
-        elif hasattr(client, "interactions") and hasattr(client.interactions, "create"):
-            inter = client.interactions.create(model=target, input="ping")
-            if getattr(inter, "status", None) == "failed":
-                raise RuntimeError(str(getattr(inter, "errors", None) or "Interaction failed."))
-        else:
-            client.models.generate_content(model=target, contents="ping")
-        return True, f"Gemini API key verified ({target} with automatic failover).", None
-    except Exception as exc:
-        msg = str(exc)
-        upper = msg.upper()
-        if any(tok in upper for tok in ("400", "401", "403", "API_KEY", "API KEY", "UNAUTHENTICATED", "PERMISSION_DENIED")):
-            return False, "Invalid or unauthorized Gemini API key.", "INVALID_KEY"
-        if _is_capacity_or_rate_limit(exc):
-            # A transient 503/429 does not mean the key is invalid — accept it and rely on runtime failover.
-            return True, "Gemini API key accepted (Google API temporarily busy; automatic model failover enabled).", None
-        if "404" in upper or "NOT_FOUND" in upper:
-            return False, f"Gemini model '{target}' not found.", "MODEL_NOT_FOUND"
-        return False, f"Gemini connection error: {msg[:200]}", "CONNECTION_ERROR"
+            return True, f"Gemini API key verified ({target} with automatic failover).", None
+        except Exception as exc:
+            list_exc = exc
+            logger.warning("Gemini models.list validation probe failed: %s", _extract_safe_error_detail(exc, key))
+
+    # 2. Fallback probe against the actual Interactions API using fast, low-demand models
+    probe_models = [
+        m for m in [settings.gemini_fallback_model, "gemini-flash-latest", target]
+        if m
+    ]
+    seen_p: set[str] = set()
+    probe_models = [m for m in probe_models if not (m in seen_p or seen_p.add(m))]
+
+    last_exc: Optional[Exception] = list_exc
+    for m in probe_models:
+        try:
+            if hasattr(client, "interactions") and hasattr(client.interactions, "create"):
+                inter = client.interactions.create(model=m, input="hi", timeout=8.0)
+                if getattr(inter, "status", None) == "failed":
+                    raise RuntimeError(str(getattr(inter, "errors", None) or "Interaction failed."))
+            else:
+                client.models.generate_content(model=m, contents="hi")
+            return True, f"Gemini API key verified ({m} with automatic failover).", None
+        except Exception as exc:
+            last_exc = exc
+            logger.warning("Gemini probe on %s failed: %s", m, _extract_safe_error_detail(exc, key))
+            if _is_capacity_or_rate_limit(exc):
+                # 503/429 proves Google authenticated the key; accept and rely on runtime failover.
+                return True, f"Gemini API key verified ({m} temporarily busy; automatic failover enabled).", None
+            if _should_try_fallback_model(exc):
+                continue
+            break
+
+    detail = _extract_safe_error_detail(last_exc, key) if last_exc else "Unknown Gemini error."
+    upper = str(last_exc or "").upper()
+    if any(tok in upper for tok in ("API_KEY_INVALID", "API KEY NOT VALID", "401", "403", "UNAUTHENTICATED", "PERMISSION_DENIED")):
+        return False, f"Invalid or unauthorized Gemini API key: {detail}", "INVALID_KEY"
+    if "404" in upper or "NOT_FOUND" in upper:
+        return False, f"Gemini model not available for this key: {detail}", "MODEL_NOT_FOUND"
+    return False, f"Gemini connection error: {detail}", "CONNECTION_ERROR"
 
 
 class AgentToolbox:
@@ -912,7 +964,7 @@ def run_investigation_agent(
         ]
         static_bugs.extend(extra_demo_bugs)
 
-    effective_key = (api_key or settings.gemini_api_key or "").strip()
+    effective_key = _sanitize_api_key(api_key or settings.gemini_api_key)
     use_ai = bool(gemini_client_override) or (bool(effective_key) and effective_key.lower() != "placeholder")
 
     ai_result: Optional[Dict[str, Any]] = None
@@ -1144,7 +1196,7 @@ def _call_gemini_text(
     client_override: Any = None,
 ) -> Tuple[str, str]:
     """Single-turn Gemini text generation with automatic primary -> fallback model retry."""
-    effective_key = (api_key or settings.gemini_api_key or "").strip()
+    effective_key = _sanitize_api_key(api_key or settings.gemini_api_key)
     if client_override is None and (not effective_key or effective_key.lower() == "placeholder"):
         raise ValueError("A Gemini API key is required for interactive AI features. Add your key in the top-right API keys menu.")
 
