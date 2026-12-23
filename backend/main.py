@@ -191,6 +191,19 @@ async def get_job_code_snippet(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+@app.get("/api/job/{job_id}/file")
+async def get_job_file_content(
+    job_id: uuid.UUID,
+    path: str = Query(..., min_length=1, max_length=400),
+):
+    try:
+        return await asyncio.to_thread(job_manager.get_file_content, str(job_id), path)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @app.post("/api/job/{job_id}/ask")
 async def ask_job_codebase(job_id: uuid.UUID, request: AskCodebaseRequest):
     try:

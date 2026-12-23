@@ -22,7 +22,7 @@ from engine.models import InvestigationReport, PullRequestResult, ToolTraceEvent
 from engine.repo import (
     clone_repository,
     get_changed_files_map,
-    read_repo_snapshot,
+    read_repo_bundle,
     safe_rmtree,
     validate_repo_url,
 )
@@ -113,6 +113,29 @@ class JobManager:
             "total_lines": len(lines),
             "code": "\n".join(sliced),
             "lines": [{"line": s + idx, "text": txt} for idx, txt in enumerate(sliced)],
+        }
+
+    def get_file_content(
+        self,
+        job_id: str,
+        file_path: str,
+        max_lines: int = 1500,
+    ) -> Dict[str, Any]:
+        if not file_path or file_path.startswith(("/", "\\")) or ".." in Path(file_path).parts:
+            raise ValueError("Invalid relative file path.")
+        sources = self.load_job_sources(job_id)
+        raw = sources.get(file_path)
+        if raw is None:
+            raise KeyError(f"File '{file_path}' is not available in this job snapshot.")
+        lines = raw.splitlines()
+        truncated = len(lines) > max_lines
+        visible = lines[:max_lines]
+        return {
+            "file_path": file_path,
+            "total_lines": len(lines),
+            "truncated": truncated,
+            "code": "\n".join(visible),
+            "lines": [{"line": idx + 1, "text": txt} for idx, txt in enumerate(visible)],
         }
 
     def _cache_job(self, job_id: str, data: Dict) -> None:
@@ -279,8 +302,8 @@ class JobManager:
                 28,
             )
             t_index = time.monotonic()
-            file_list, total_files, total_lines, languages, java_sources = await asyncio.to_thread(
-                read_repo_snapshot, repo_dir, settings.max_repo_files, settings.max_repo_lines
+            file_list, total_files, total_lines, languages, java_sources, all_text_sources = await asyncio.to_thread(
+                read_repo_bundle, repo_dir, settings.max_repo_files, settings.max_repo_lines
             )
             java_index = await asyncio.to_thread(
                 index_java_project, repo_dir, repo_name, file_list, java_sources
@@ -329,8 +352,8 @@ class JobManager:
                 "total_ms": total_ms,
             }
 
-            # Persist compressed Java sources for instant on-demand method snippets & Ask AI
-            await asyncio.to_thread(self._save_sources, job_id, java_sources)
+            # Persist compressed repository sources for instant method snippets, file tree viewer & Ask AI
+            await asyncio.to_thread(self._save_sources, job_id, all_text_sources or java_sources)
 
             # Capture modified/generated files map for on-demand PR creation before cleanup
             changed_files = await asyncio.to_thread(get_changed_files_map, repo_dir)

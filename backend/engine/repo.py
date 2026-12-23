@@ -241,25 +241,29 @@ def clone_repository(
     return False
 
 
-def _read_single_file_stats(item: Tuple[Path, str, str]) -> Tuple[str, str, int, Optional[str]]:
+MAX_CACHED_TEXT_BYTES = 250_000
+
+
+def _read_single_file_stats(item: Tuple[Path, str, str]) -> Tuple[str, str, int, Optional[str], Optional[str]]:
     full_path, rel_path, ext = item
     try:
         raw = full_path.read_text(encoding="utf-8", errors="ignore")
     except OSError:
-        return rel_path, ext, 0, None
+        return rel_path, ext, 0, None, None
     lines = raw.count("\n") + (1 if raw else 0)
-    return rel_path, ext, lines, raw if ext == ".java" else None
+    java_raw = raw if ext == ".java" else None
+    text_raw = raw if len(raw) <= MAX_CACHED_TEXT_BYTES else raw[:MAX_CACHED_TEXT_BYTES]
+    return rel_path, ext, lines, java_raw, text_raw
 
 
-def read_repo_snapshot(
+def read_repo_bundle(
     repo_path: str | Path,
     max_files: int = 500,
     max_lines: int = 150_000,
-) -> Tuple[List[str], int, int, List[str], Dict[str, str]]:
+) -> Tuple[List[str], int, int, List[str], Dict[str, str], Dict[str, str]]:
     """
     Single-pass parallel repository walker that counts lines, detects languages,
-    and retains Java source text in memory so downstream indexing & scanning never
-    re-read .java files from disk.
+    and retains both Java sources and general text files in memory for zero-duplicate I/O.
     """
     root_path = Path(repo_path)
     candidates: List[Tuple[Path, str, str]] = []
@@ -278,7 +282,6 @@ def read_repo_snapshot(
             if len(candidates) < max_files:
                 candidates.append((full_path, rel_path, ext))
             elif ext == ".java":
-                # Keep indexing Java sources even in huge repos beyond file_tree display cap
                 extra_java.append((full_path, rel_path, ext))
 
     all_items = candidates + extra_java
@@ -293,10 +296,13 @@ def read_repo_snapshot(
     total_lines = 0
     lang_lines: Dict[str, int] = {}
     java_sources: Dict[str, str] = {}
+    text_sources: Dict[str, str] = {}
 
-    for idx, (rel_path, ext, lines, java_raw) in enumerate(results):
+    for idx, (rel_path, ext, lines, java_raw, text_raw) in enumerate(results):
         if java_raw is not None:
             java_sources[rel_path] = java_raw
+        if text_raw is not None:
+            text_sources[rel_path] = text_raw
         if idx >= len(candidates):
             continue
         if len(file_list) >= max_files or total_lines >= max_lines:
@@ -310,7 +316,19 @@ def read_repo_snapshot(
     languages = [
         lang for lang, _ in sorted(lang_lines.items(), key=lambda kv: kv[1], reverse=True)
     ]
-    return file_list, len(file_list), total_lines, languages, java_sources
+    return file_list, len(file_list), total_lines, languages, java_sources, text_sources
+
+
+def read_repo_snapshot(
+    repo_path: str | Path,
+    max_files: int = 500,
+    max_lines: int = 150_000,
+) -> Tuple[List[str], int, int, List[str], Dict[str, str]]:
+    """Backwards-compatible wrapper returning (file_list, total_files, total_lines, languages, java_sources)."""
+    file_list, total_files, total_lines, languages, java_sources, _ = read_repo_bundle(
+        repo_path, max_files=max_files, max_lines=max_lines
+    )
+    return file_list, total_files, total_lines, languages, java_sources
 
 
 def scan_repository(

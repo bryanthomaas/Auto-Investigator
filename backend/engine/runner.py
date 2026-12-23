@@ -21,6 +21,7 @@ JUNIT_JAR_URL = (
 )
 MAX_RAW_OUTPUT = 12_000
 MISSING_PKG_RE = re.compile(r"error:\s+package\s+([A-Za-z0-9_.]+)\s+does not exist")
+MISSING_MOD_RE = re.compile(r"error:\s+module not found:\s+([A-Za-z0-9_.]+)")
 
 
 def sanitize_output(text: str, repo_dir: Path, extra_roots: Tuple[Path, ...] = ()) -> str:
@@ -41,9 +42,13 @@ def sanitize_output(text: str, repo_dir: Path, extra_roots: Tuple[Path, ...] = (
 
 
 def extract_missing_packages(compile_stderr: str) -> List[str]:
-    """Extract deduplicated external Java package names missing from classpath."""
-    pkgs = sorted(set(MISSING_PKG_RE.findall(compile_stderr or "")))
-    return pkgs[:25]
+    """Extract deduplicated external Java packages, JPMS modules, or multi-module build markers."""
+    text = compile_stderr or ""
+    found = set(MISSING_PKG_RE.findall(text))
+    found.update(MISSING_MOD_RE.findall(text))
+    if "too many module declarations found" in text.lower():
+        found.add("multi-module JPMS (module-info.java)")
+    return sorted(found)[:25]
 
 
 def _probe_cmd(cmd: List[str]) -> Optional[str]:
@@ -355,11 +360,19 @@ def _run_javac_junit5(
             )
             env_note = ""
             if missing_pkgs and is_build_managed:
-                env_note = (
-                    "This Maven/Gradle repository imports external third-party packages not present on the local "
-                    "standalone javac classpath. Install Maven/Gradle locally or run via Docker Compose to execute "
-                    "its full test suite. Java indexing and static bug analysis still completed."
-                )
+                if "multi-module JPMS (module-info.java)" in missing_pkgs:
+                    env_note = (
+                        "This multi-module Maven/Gradle repository contains multiple Java Platform Module "
+                        "(module-info.java) roots and external module dependencies that cannot be compiled as a "
+                        "single flat javac pass. Install Maven/Gradle locally or run via Docker Compose to execute "
+                        "its full module graph. Java indexing and static analysis completed cleanly."
+                    )
+                else:
+                    env_note = (
+                        "This Maven/Gradle repository imports external third-party packages not present on the local "
+                        "standalone javac classpath. Install Maven/Gradle locally or run via Docker Compose to execute "
+                        "its full test suite. Java indexing and static analysis completed cleanly."
+                    )
             return TestRunResult(
                 stage=stage,
                 runner="javac+junit5",

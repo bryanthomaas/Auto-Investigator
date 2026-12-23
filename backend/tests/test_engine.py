@@ -71,7 +71,10 @@ def test_java_index_and_dependency_graph(tmp_path: Path):
         idx = index_java_project(repo_dir, "buggy-java-shop", files)
         assert idx.build_tool == "maven"
         assert idx.java_version == "21"
-        assert any(d.artifact_id == "junit-jupiter" for d in idx.external_dependencies)
+        junit_dep = next(d for d in idx.external_dependencies if d.artifact_id == "junit-jupiter")
+        assert junit_dep.file_path == "pom.xml"
+        assert junit_dep.line_start >= 1
+        assert "<artifactId>junit-jupiter</artifactId>" in junit_dep.snippet
         assert ("OrderCalculator", "InventoryService") in idx.dependency_edges
         assert ("OrderCalculator", "DiscountPolicy") in idx.dependency_edges
         assert "graph TD" in idx.mermaid_diagram
@@ -360,6 +363,15 @@ def test_runner_sanitizes_device_paths_and_detects_missing_deps(tmp_path: Path):
     assert "src/test/java/org/apache/FooTest.java:22" in cleaned
     missing = extract_missing_packages(cleaned)
     assert missing == ["org.hamcrest", "org.openjdk.jmh.annotations"]
+
+    # Multi-module JPMS errors (e.g. google/gson) must classify cleanly as missing build requirements
+    jpms_err = (
+        "test-jpms/src/main/java/module-info.java:25: error: too many module declarations found\n"
+        "gson/src/main/java/module-info.java:29: error: module not found: com.google.errorprone.annotations"
+    )
+    jpms_missing = extract_missing_packages(jpms_err)
+    assert "com.google.errorprone.annotations" in jpms_missing
+    assert "multi-module JPMS (module-info.java)" in jpms_missing
 
 
 def test_method_end_lines_and_two_tier_bug_status(tmp_path: Path):

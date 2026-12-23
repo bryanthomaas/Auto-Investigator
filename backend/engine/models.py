@@ -31,6 +31,10 @@ class JavaDependency(BaseModel):
     artifact_id: str
     version: str = ""
     scope: str = "compile"
+    file_path: str = ""
+    line_start: int = 0
+    line_end: int = 0
+    snippet: str = ""
 
 
 class JavaProjectIndex(BaseModel):

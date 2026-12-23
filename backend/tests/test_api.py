@@ -78,6 +78,13 @@ def test_end_to_end_demo_job_sse_termination_and_zip_download():
         assert "DiscountPolicy" in snip_data["code"]
         assert len(snip_data["lines"]) >= 10
 
+        # Verify full file viewer API (for interactive Files folder tree) & traversal protection
+        pom_file = client.get(f"/api/job/{job_id}/file", params={"path": "pom.xml"})
+        assert pom_file.status_code == 200
+        assert "<artifactId>junit-jupiter</artifactId>" in pom_file.json()["code"]
+        bad_file = client.get(f"/api/job/{job_id}/file", params={"path": "../secret.txt"})
+        assert bad_file.status_code == 400
+
         # Without a Gemini API key, AI endpoints return clean 400 validation errors
         ask_no_key = client.post(f"/api/job/{job_id}/ask", json={"question": "What does DiscountPolicy do?"})
         assert ask_no_key.status_code == 400

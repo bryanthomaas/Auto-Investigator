@@ -155,43 +155,64 @@ def _parse_single_java_source(item: Tuple[str, str]) -> Tuple[JavaClassInfo, str
     return cls_info, clean, root_hint, is_test
 
 
-def _parse_pom_xml(pom_path: Path) -> Tuple[str, List[JavaDependency]]:
+POM_DEP_BLOCK_RE = re.compile(r"<dependency\b[^>]*>.*?</dependency>", re.DOTALL)
+POM_TAG_RE = re.compile(r"<(groupId|artifactId|version|scope)>\s*([^<]+?)\s*</\1>")
+
+
+def _parse_pom_xml(pom_path: Path, repo_root: Optional[Path] = None) -> Tuple[str, List[JavaDependency]]:
     java_version = ""
     deps: List[JavaDependency] = []
+    rel_pom = pom_path.relative_to(repo_root).as_posix() if repo_root else pom_path.name
     try:
-        tree = ET.parse(pom_path)
-        root = tree.getroot()
-    except ET.ParseError:
+        raw_text = pom_path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
         return java_version, deps
 
-    def _local(tag: str) -> str:
-        return tag.split("}", 1)[-1] if "}" in tag else tag
+    # Extract Java version via XML parser
+    try:
+        root = ET.fromstring(raw_text)
+        def _local(tag: str) -> str:
+            return tag.split("}", 1)[-1] if "}" in tag else tag
+        for elem in root.iter():
+            name = _local(elem.tag)
+            if name in ("maven.compiler.source", "maven.compiler.release", "java.version") and elem.text:
+                java_version = elem.text.strip()
+                break
+    except ET.ParseError:
+        pass
 
-    for elem in root.iter():
-        name = _local(elem.tag)
-        if name in ("maven.compiler.source", "maven.compiler.release", "java.version") and elem.text:
-            java_version = elem.text.strip()
-        elif name == "dependency":
-            fields: Dict[str, str] = {}
-            for child in elem:
-                cname = _local(child.tag)
-                if child.text:
-                    fields[cname] = child.text.strip()
-            if fields.get("groupId") and fields.get("artifactId"):
-                deps.append(
-                    JavaDependency(
-                        group_id=fields["groupId"],
-                        artifact_id=fields["artifactId"],
-                        version=fields.get("version", ""),
-                        scope=fields.get("scope", "compile"),
-                    )
-                )
+    # Extract <dependency> blocks with exact line numbers & raw XML snippet
+    nl_offsets = [i for i, ch in enumerate(raw_text) if ch == "\n"]
+    seen: set[tuple[str, str]] = set()
+    for match in POM_DEP_BLOCK_RE.finditer(raw_text):
+        block = match.group(0)
+        fields = {tag: val.strip() for tag, val in POM_TAG_RE.findall(block)}
+        gid = fields.get("groupId", "")
+        aid = fields.get("artifactId", "")
+        if not gid or not aid or (gid, aid) in seen:
+            continue
+        seen.add((gid, aid))
+        line_start = bisect_right(nl_offsets, match.start()) + 1
+        line_end = bisect_right(nl_offsets, match.end()) + 1
+        deps.append(
+            JavaDependency(
+                group_id=gid,
+                artifact_id=aid,
+                version=fields.get("version", ""),
+                scope=fields.get("scope", "compile"),
+                file_path=rel_pom,
+                line_start=line_start,
+                line_end=line_end,
+                snippet=block.strip()[:1200],
+            )
+        )
     return java_version, deps
 
 
-def _parse_gradle(gradle_path: Path) -> Tuple[str, List[JavaDependency]]:
+def _parse_gradle(gradle_path: Path, repo_root: Optional[Path] = None) -> Tuple[str, List[JavaDependency]]:
     java_version = ""
     deps: List[JavaDependency] = []
+    rel_gradle = gradle_path.relative_to(repo_root).as_posix() if repo_root else gradle_path.name
     try:
         text = gradle_path.read_text(encoding="utf-8", errors="ignore")
     except OSError:
@@ -201,13 +222,24 @@ def _parse_gradle(gradle_path: Path) -> Tuple[str, List[JavaDependency]]:
     if ver_match:
         java_version = ver_match.group(1)
 
-    for scope, group_id, artifact_id, version in GRADLE_DEP_RE.findall(text):
+    lines = text.splitlines()
+    nl_offsets = [i for i, ch in enumerate(text) if ch == "\n"]
+    for match in GRADLE_DEP_RE.finditer(text):
+        scope, group_id, artifact_id, version = match.groups()
+        ln = bisect_right(nl_offsets, match.start()) + 1
+        ctx_start = max(1, ln - 1)
+        ctx_end = min(len(lines), ln + 1)
+        snippet = "\n".join(lines[ctx_start - 1 : ctx_end]).strip()
         deps.append(
             JavaDependency(
                 group_id=group_id,
                 artifact_id=artifact_id,
                 version=version or "",
                 scope="test" if "test" in scope.lower() else "compile",
+                file_path=rel_gradle,
+                line_start=ctx_start,
+                line_end=ctx_end,
+                snippet=snippet[:800],
             )
         )
     return java_version, deps
@@ -279,10 +311,21 @@ def index_java_project(
 
     if pom_path.exists():
         build_tool = "maven"
-        java_version, ext_deps = _parse_pom_xml(pom_path)
+        java_version, ext_deps = _parse_pom_xml(pom_path, repo_root=root)
+        # Also collect dependencies from top-level Maven submodules (e.g. gson/pom.xml)
+        seen_keys = {(d.group_id, d.artifact_id) for d in ext_deps}
+        for child_pom in sorted(root.glob("*/pom.xml"))[:6]:
+            sub_ver, sub_deps = _parse_pom_xml(child_pom, repo_root=root)
+            if not java_version and sub_ver:
+                java_version = sub_ver
+            for dep in sub_deps:
+                key = (dep.group_id, dep.artifact_id)
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    ext_deps.append(dep)
     elif gradle_path is not None:
         build_tool = "gradle"
-        java_version, ext_deps = _parse_gradle(gradle_path)
+        java_version, ext_deps = _parse_gradle(gradle_path, repo_root=root)
 
     source_items: List[Tuple[str, str]] = []
     if java_sources is not None:
