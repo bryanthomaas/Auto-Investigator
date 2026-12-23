@@ -3,6 +3,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -57,15 +58,30 @@ def _probe_cmd(cmd: List[str]) -> Optional[str]:
         return None
 
 
-def get_toolchain_status(cache_dir: str | Path) -> Dict[str, object]:
+_TOOLCHAIN_LOCK = threading.Lock()
+_TOOLCHAIN_CACHE: Dict[str, Dict[str, object]] = {}
+
+
+def get_toolchain_status(cache_dir: str | Path, force_refresh: bool = False) -> Dict[str, object]:
+    cache_key = str(Path(cache_dir).resolve())
+    with _TOOLCHAIN_LOCK:
+        if not force_refresh and cache_key in _TOOLCHAIN_CACHE:
+            jar_path = Path(cache_dir) / JUNIT_JAR_NAME
+            cached = dict(_TOOLCHAIN_CACHE[cache_key])
+            cached["junit_jar_cached"] = jar_path.is_file() and jar_path.stat().st_size > 1_000_000
+            return cached
+
     jar_path = Path(cache_dir) / JUNIT_JAR_NAME
-    return {
+    status = {
         "java": _probe_cmd(["java", "-version"]),
         "javac": _probe_cmd(["javac", "-version"]),
         "maven": _probe_cmd(["mvn", "-version"]),
         "gradle": _probe_cmd(["gradle", "-version"]),
         "junit_jar_cached": jar_path.is_file() and jar_path.stat().st_size > 1_000_000,
     }
+    with _TOOLCHAIN_LOCK:
+        _TOOLCHAIN_CACHE[cache_key] = dict(status)
+    return status
 
 
 def ensure_junit_jar(cache_dir: str | Path) -> Path:

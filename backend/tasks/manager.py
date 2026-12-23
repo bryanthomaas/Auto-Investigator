@@ -1,26 +1,34 @@
 import asyncio
+import gzip
 import json
 import os
+import time
 import zipfile
 from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import AsyncGenerator, Dict, List, Optional
+from typing import Any, AsyncGenerator, Dict, List, Optional
 
 from config import settings
-from engine.agent import run_investigation_agent
+from engine.agent import (
+    analyze_method_with_ai,
+    ask_codebase_question,
+    review_pull_request_with_ai,
+    run_investigation_agent,
+)
 from engine.github_pr import build_pr_body, build_pr_title, create_pull_request
 from engine.java_index import index_java_project
 from engine.models import InvestigationReport, PullRequestResult, ToolTraceEvent
 from engine.repo import (
     clone_repository,
     get_changed_files_map,
+    read_repo_snapshot,
     safe_rmtree,
-    scan_repository,
     validate_repo_url,
 )
 
 MAX_IN_MEMORY_JOBS = 50
+MAX_SOURCE_CACHE_JOBS = 6
 TERMINAL_STATES = {"COMPLETED", "FAILED"}
 
 
@@ -32,6 +40,7 @@ class JobManager:
         self.cache_dir.mkdir(parents=True, exist_ok=True)
 
         self.jobs: "OrderedDict[str, Dict]" = OrderedDict()
+        self.sources_cache: "OrderedDict[str, Dict[str, str]]" = OrderedDict()
         self.subscribers: Dict[str, List[asyncio.Queue]] = {}
 
     def _job_dir(self, job_id: str) -> Path:
@@ -42,6 +51,69 @@ class JobManager:
 
     def _changed_files_path(self, job_id: str) -> Path:
         return self._job_dir(job_id) / "changed_files.json"
+
+    def _sources_file(self, job_id: str) -> Path:
+        return self._job_dir(job_id) / "sources.json.gz"
+
+    def _save_sources(self, job_id: str, java_sources: Dict[str, str]) -> None:
+        if not java_sources:
+            return
+        jdir = self._job_dir(job_id)
+        jdir.mkdir(parents=True, exist_ok=True)
+        with gzip.open(self._sources_file(job_id), "wt", encoding="utf-8", compresslevel=4) as gz:
+            json.dump(java_sources, gz)
+        self.sources_cache[job_id] = java_sources
+        self.sources_cache.move_to_end(job_id)
+        while len(self.sources_cache) > MAX_SOURCE_CACHE_JOBS:
+            self.sources_cache.popitem(last=False)
+
+    def load_job_sources(self, job_id: str) -> Dict[str, str]:
+        if job_id in self.sources_cache:
+            self.sources_cache.move_to_end(job_id)
+            return self.sources_cache[job_id]
+        sfile = self._sources_file(job_id)
+        if not sfile.is_file():
+            return {}
+        try:
+            with gzip.open(sfile, "rt", encoding="utf-8") as gz:
+                data = json.load(gz)
+            if isinstance(data, dict):
+                self.sources_cache[job_id] = data
+                self.sources_cache.move_to_end(job_id)
+                while len(self.sources_cache) > MAX_SOURCE_CACHE_JOBS:
+                    self.sources_cache.popitem(last=False)
+                return data
+        except (OSError, json.JSONDecodeError):
+            return {}
+        return {}
+
+    def get_code_snippet(
+        self,
+        job_id: str,
+        file_path: str,
+        start_line: int = 1,
+        end_line: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        sources = self.load_job_sources(job_id)
+        raw = sources.get(file_path)
+        if raw is None:
+            raise KeyError(f"Source snippet not available for '{file_path}'.")
+        lines = raw.splitlines()
+        s = max(1, min(len(lines), int(start_line)))
+        e = min(len(lines), int(end_line) if end_line else min(len(lines), s + 40))
+        if e < s:
+            e = min(len(lines), s + 25)
+        # Cap snippet span to 140 lines to keep responses crisp
+        e = min(e, s + 139)
+        sliced = lines[s - 1 : e]
+        return {
+            "file_path": file_path,
+            "start_line": s,
+            "end_line": e,
+            "total_lines": len(lines),
+            "code": "\n".join(sliced),
+            "lines": [{"line": s + idx, "text": txt} for idx, txt in enumerate(sliced)],
+        }
 
     def _cache_job(self, job_id: str, data: Dict) -> None:
         self.jobs[job_id] = data
@@ -179,29 +251,47 @@ class JobManager:
         loop = asyncio.get_running_loop()
 
         try:
+            t_start = time.monotonic()
             _, repo_name, normalized_url, is_demo = validate_repo_url(repo_url)
 
-            # 1. Clone repository
+            # 1. Clone repository (uses local shallow mirror cache / pre-built demo template)
             await self.broadcast_event(
                 job_id,
                 "CLONING",
                 "Loading demo Java shop repository..." if is_demo else f"Cloning {normalized_url}...",
                 12,
             )
-            await asyncio.to_thread(clone_repository, normalized_url, repo_dir, settings.clone_timeout_sec)
-
-            # 2. Scan & index Java classes + dependencies
-            await self.broadcast_event(job_id, "INDEXING", "Parsing Java classes, methods, and dependencies...", 28)
-            file_list, total_files, total_lines, languages = await asyncio.to_thread(
-                scan_repository, repo_dir, settings.max_repo_files, settings.max_repo_lines
+            t_clone = time.monotonic()
+            cache_hit = await asyncio.to_thread(
+                clone_repository,
+                normalized_url,
+                repo_dir,
+                settings.clone_timeout_sec,
+                self.cache_dir,
             )
-            java_index = await asyncio.to_thread(index_java_project, repo_dir, repo_name, file_list)
+            clone_ms = int((time.monotonic() - t_clone) * 1000)
+
+            # 2. Single-pass parallel scan & Java class/dependency indexing
+            await self.broadcast_event(
+                job_id,
+                "INDEXING",
+                f"Parsing Java classes and dependencies{' (cached mirror)' if cache_hit else ''}...",
+                28,
+            )
+            t_index = time.monotonic()
+            file_list, total_files, total_lines, languages, java_sources = await asyncio.to_thread(
+                read_repo_snapshot, repo_dir, settings.max_repo_files, settings.max_repo_lines
+            )
+            java_index = await asyncio.to_thread(
+                index_java_project, repo_dir, repo_name, file_list, java_sources
+            )
+            index_ms = int((time.monotonic() - t_index) * 1000)
 
             # 3. Run autonomous investigation agent (streams live tool trace over SSE)
             await self.broadcast_event(
                 job_id,
                 "INVESTIGATING",
-                f"Investigating {len(java_index.classes)} Java classes ({java_index.build_tool})...",
+                f"Indexed {len(java_index.classes)} Java classes in {index_ms}ms — starting investigation...",
                 40,
             )
 
@@ -211,6 +301,7 @@ class JobManager:
                     loop,
                 )
 
+            t_agent = time.monotonic()
             report = await asyncio.to_thread(
                 run_investigation_agent,
                 repo_dir=repo_dir,
@@ -226,7 +317,20 @@ class JobManager:
                 api_key=custom_api_key,
                 max_steps=max_steps,
                 on_event=_on_agent_event,
+                java_sources=java_sources,
             )
+            agent_ms = int((time.monotonic() - t_agent) * 1000)
+            total_ms = int((time.monotonic() - t_start) * 1000)
+            report.cache_hit = bool(cache_hit)
+            report.timings_ms = {
+                "clone_ms": clone_ms,
+                "index_ms": index_ms,
+                "agent_ms": agent_ms,
+                "total_ms": total_ms,
+            }
+
+            # Persist compressed Java sources for instant on-demand method snippets & Ask AI
+            await asyncio.to_thread(self._save_sources, job_id, java_sources)
 
             # Capture modified/generated files map for on-demand PR creation before cleanup
             changed_files = await asyncio.to_thread(get_changed_files_map, repo_dir)
@@ -333,6 +437,83 @@ class JobManager:
         self._cache_job(job_id, job)
         self._persist_job(job_id, job)
         return pr_res
+
+    async def ask_codebase(
+        self,
+        job_id: str,
+        question: str,
+        history: Optional[List[Dict[str, str]]] = None,
+        api_key: Optional[str] = None,
+        client_override: Any = None,
+    ) -> Dict[str, Any]:
+        job = self.get_job(job_id)
+        if not job or not job.get("report"):
+            raise KeyError("Completed investigation job not found.")
+        report = InvestigationReport.model_validate(job["report"])
+        sources = await asyncio.to_thread(self.load_job_sources, job_id)
+        return await asyncio.to_thread(
+            ask_codebase_question,
+            report=report,
+            sources=sources,
+            question=question,
+            history=history,
+            api_key=api_key,
+            client_override=client_override,
+        )
+
+    async def analyze_method(
+        self,
+        job_id: str,
+        file_path: str,
+        class_name: str,
+        method_name: str,
+        signature: str,
+        start_line: int,
+        end_line: Optional[int] = None,
+        action: str = "explain",
+        api_key: Optional[str] = None,
+        client_override: Any = None,
+    ) -> Dict[str, Any]:
+        job = self.get_job(job_id)
+        if not job or not job.get("report"):
+            raise KeyError("Completed investigation job not found.")
+        report = InvestigationReport.model_validate(job["report"])
+        snippet_data = await asyncio.to_thread(
+            self.get_code_snippet, job_id, file_path, start_line, end_line
+        )
+        return await asyncio.to_thread(
+            analyze_method_with_ai,
+            report=report,
+            file_path=file_path,
+            class_name=class_name,
+            method_name=method_name,
+            signature=signature,
+            snippet=snippet_data["code"],
+            action=action,
+            api_key=api_key,
+            client_override=client_override,
+        )
+
+    async def review_pr(
+        self,
+        job_id: str,
+        pr_title: str = "",
+        pr_body: str = "",
+        api_key: Optional[str] = None,
+        client_override: Any = None,
+    ) -> Dict[str, Any]:
+        job = self.get_job(job_id)
+        if not job or not job.get("report"):
+            raise KeyError("Completed investigation job not found.")
+        report = InvestigationReport.model_validate(job["report"])
+        return await asyncio.to_thread(
+            review_pull_request_with_ai,
+            report=report,
+            pr_title=pr_title,
+            pr_body=pr_body,
+            api_key=api_key,
+            client_override=client_override,
+        )
 
 
 job_manager = JobManager()

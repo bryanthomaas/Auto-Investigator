@@ -60,6 +60,27 @@ def test_end_to_end_demo_job_sse_termination_and_zip_download():
         assert len(report["test_runs"]) == 3
         assert report["test_runs"][-1]["passed"] == 6
         assert report["test_runs"][-1]["failed"] == 0
+        assert "index_ms" in report["timings_ms"]
+        assert "total_ms" in report["timings_ms"]
+        assert all(b["verification_status"] == "test_verified" for b in report["bugs"])
+
+        # Verify on-demand method source snippet retrieval from compressed sources.json.gz
+        snip = client.get(
+            f"/api/job/{job_id}/snippet",
+            params={
+                "file": "src/main/java/com/demo/shop/DiscountPolicy.java",
+                "start_line": 1,
+                "end_line": 25,
+            },
+        )
+        assert snip.status_code == 200
+        snip_data = snip.json()
+        assert "DiscountPolicy" in snip_data["code"]
+        assert len(snip_data["lines"]) >= 10
+
+        # Without a Gemini API key, AI endpoints return clean 400 validation errors
+        ask_no_key = client.post(f"/api/job/{job_id}/ask", json={"question": "What does DiscountPolicy do?"})
+        assert ask_no_key.status_code == 400
 
         # Regression check for audited SSE hang bug: subscribing AFTER completion must return immediately
         with client.stream("GET", f"/api/job/{job_id}/events") as stream:

@@ -1,3 +1,5 @@
+from bisect import bisect_right
+from concurrent.futures import ThreadPoolExecutor
 import os
 import re
 import xml.etree.ElementTree as ET
@@ -41,6 +43,116 @@ def _strip_comments(source: str) -> str:
     """Replace comments with newlines only so line numbers stay exact in O(n) time."""
     no_block = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"), source, flags=re.DOTALL)
     return re.sub(r"//[^\n]*", "", no_block)
+
+
+def _find_method_end_line(clean_lines: List[str], start_line: int, max_span: int = 120) -> int:
+    """Find the closing brace line for a method starting at 1-based start_line in O(lines)."""
+    depth = 0
+    seen_open = False
+    limit = min(len(clean_lines), start_line + max_span - 1)
+    for ln in range(start_line, limit + 1):
+        text = clean_lines[ln - 1]
+        in_str = False
+        in_chr = False
+        escaped = False
+        for ch in text:
+            if escaped:
+                escaped = False
+                continue
+            if ch == "\\" and (in_str or in_chr):
+                escaped = True
+                continue
+            if ch == '"' and not in_chr:
+                in_str = not in_str
+            elif ch == "'" and not in_str:
+                in_chr = not in_chr
+            elif not in_str and not in_chr:
+                if ch == "{":
+                    depth += 1
+                    seen_open = True
+                elif ch == "}":
+                    depth -= 1
+                    if seen_open and depth <= 0:
+                        return ln
+    return min(len(clean_lines), start_line + 18)
+
+
+def _parse_single_java_source(item: Tuple[str, str]) -> Tuple[JavaClassInfo, str, str, bool]:
+    rel_path, raw = item
+    clean = _strip_comments(raw)
+    clean_lines = clean.splitlines()
+    line_count = len(clean_lines) or 1
+
+    # Precompute newline byte offsets once for O(log L) method line lookups
+    nl_offsets = [i for i, ch in enumerate(clean) if ch == "\n"]
+
+    pkg_match = PACKAGE_RE.search(clean)
+    package = pkg_match.group(1) if pkg_match else ""
+    imports = IMPORT_RE.findall(clean)
+    stem = Path(rel_path).stem
+
+    is_test = (
+        "/test/" in f"/{rel_path}"
+        or rel_path.startswith("test/")
+        or stem.endswith(("Test", "Tests", "IT"))
+        or "@Test" in clean
+    )
+
+    if "src/test/java" in rel_path:
+        root_hint = rel_path.split("src/test/java")[0] + "src/test/java"
+    elif "src/main/java" in rel_path:
+        root_hint = rel_path.split("src/main/java")[0] + "src/main/java"
+    else:
+        parent = Path(rel_path).parent.as_posix()
+        root_hint = "" if parent == "." else parent
+
+    type_match = TYPE_DECL_RE.search(clean)
+    kind = type_match.group(1) if type_match else "class"
+    cls_name = type_match.group(2) if type_match else stem
+    extends = type_match.group(3).strip().split("<")[0].strip() if type_match and type_match.group(3) else None
+    implements_raw = type_match.group(4) if type_match and type_match.group(4) else ""
+    implements = [
+        iface.strip().split("<")[0].strip()
+        for iface in implements_raw.split(",")
+        if iface.strip()
+    ]
+
+    methods: List[JavaMethod] = []
+    for m in METHOD_RE.finditer(clean):
+        vis = m.group(1) or "package"
+        ret = m.group(2).strip()
+        mname = m.group(3).strip()
+        params = " ".join(m.group(4).split())
+        if mname in SKIP_METHOD_NAMES or mname == cls_name:
+            continue
+        line_no = bisect_right(nl_offsets, m.start()) + 1
+        end_line = _find_method_end_line(clean_lines, line_no)
+        methods.append(
+            JavaMethod(
+                name=mname,
+                signature=f"{ret} {mname}({params})",
+                return_type=ret,
+                visibility=vis,
+                line=line_no,
+                end_line=end_line,
+            )
+        )
+
+    full_name = f"{package}.{cls_name}" if package else cls_name
+    cls_info = JavaClassInfo(
+        name=cls_name,
+        full_name=full_name,
+        package=package,
+        kind=kind,
+        file_path=rel_path,
+        is_test=is_test,
+        extends=extends,
+        implements=implements,
+        imports=imports,
+        methods=methods,
+        line_count=line_count,
+    )
+    return cls_info, clean, root_hint, is_test
 
 
 def _parse_pom_xml(pom_path: Path) -> Tuple[str, List[JavaDependency]]:
@@ -146,9 +258,15 @@ def build_mermaid_diagram(
     return "\n".join(lines)
 
 
-def index_java_project(repo_path: str | Path, repo_name: str, file_tree: List[str]) -> JavaProjectIndex:
+def index_java_project(
+    repo_path: str | Path,
+    repo_name: str,
+    file_tree: List[str],
+    java_sources: Optional[Dict[str, str]] = None,
+) -> JavaProjectIndex:
     """
     Indexes Java build files, classes, methods, and internal/external dependencies.
+    Accepts pre-loaded java_sources from single-pass repo scan to eliminate duplicate I/O.
     shortcut: regex/comment-stripped Java parser instead of full javac AST; upgrade to tree-sitter-java if complex nested generics need exact AST.
     """
     root = Path(repo_path)
@@ -166,14 +284,22 @@ def index_java_project(repo_path: str | Path, repo_name: str, file_tree: List[st
         build_tool = "gradle"
         java_version, ext_deps = _parse_gradle(gradle_path)
 
-    java_files: List[Path] = []
-    for dirpath, dirs, files in os.walk(root):
-        dirs[:] = sorted(d for d in dirs if d not in IGNORE_DIRS and not d.startswith("."))
-        for fname in sorted(files):
-            if fname.endswith(".java"):
-                java_files.append(Path(dirpath) / fname)
+    source_items: List[Tuple[str, str]] = []
+    if java_sources is not None:
+        source_items = sorted(java_sources.items(), key=lambda kv: kv[0])
+    else:
+        for dirpath, dirs, files in os.walk(root):
+            dirs[:] = sorted(d for d in dirs if d not in IGNORE_DIRS and not d.startswith("."))
+            for fname in sorted(files):
+                if fname.endswith(".java"):
+                    jfile = Path(dirpath) / fname
+                    rel_path = jfile.relative_to(root).as_posix()
+                    try:
+                        source_items.append((rel_path, jfile.read_text(encoding="utf-8", errors="ignore")))
+                    except OSError:
+                        continue
 
-    if not java_files:
+    if not source_items:
         idx = JavaProjectIndex(
             build_tool="non-java",
             java_version=java_version,
@@ -182,89 +308,25 @@ def index_java_project(repo_path: str | Path, repo_name: str, file_tree: List[st
         idx.mermaid_diagram = build_mermaid_diagram(repo_name, idx, file_tree)
         return idx
 
+    workers = min(12, max(2, (os.cpu_count() or 4)))
+    if len(source_items) >= 24:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            parsed = list(pool.map(_parse_single_java_source, source_items))
+    else:
+        parsed = [_parse_single_java_source(it) for it in source_items]
+
     classes: List[JavaClassInfo] = []
     source_roots = set()
     test_roots = set()
     stripped_sources: Dict[str, str] = {}
 
-    for jfile in java_files:
-        rel_path = jfile.relative_to(root).as_posix()
-        try:
-            raw = jfile.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
-            continue
-
-        clean = _strip_comments(raw)
-        stripped_sources[rel_path] = clean
-        line_count = raw.count("\n") + 1
-
-        pkg_match = PACKAGE_RE.search(clean)
-        package = pkg_match.group(1) if pkg_match else ""
-        imports = IMPORT_RE.findall(clean)
-
-        is_test = (
-            "/test/" in f"/{rel_path}"
-            or rel_path.startswith("test/")
-            or jfile.stem.endswith(("Test", "Tests", "IT"))
-            or "@Test" in clean
-        )
-
-        # Record source/test roots
-        if "src/test/java" in rel_path:
-            test_roots.add(rel_path.split("src/test/java")[0] + "src/test/java")
-        elif "src/main/java" in rel_path:
-            source_roots.add(rel_path.split("src/main/java")[0] + "src/main/java")
-        elif is_test:
-            test_roots.add(str(jfile.parent.relative_to(root).as_posix()))
+    for cls_info, clean, root_hint, is_test in parsed:
+        classes.append(cls_info)
+        stripped_sources[cls_info.file_path] = clean
+        if is_test:
+            test_roots.add(root_hint)
         else:
-            source_roots.add(str(jfile.parent.relative_to(root).as_posix()))
-
-        type_match = TYPE_DECL_RE.search(clean)
-        kind = type_match.group(1) if type_match else "class"
-        cls_name = type_match.group(2) if type_match else jfile.stem
-        extends = type_match.group(3).strip().split("<")[0].strip() if type_match and type_match.group(3) else None
-        implements_raw = type_match.group(4) if type_match and type_match.group(4) else ""
-        implements = [
-            iface.strip().split("<")[0].strip()
-            for iface in implements_raw.split(",")
-            if iface.strip()
-        ]
-
-        methods: List[JavaMethod] = []
-        for m in METHOD_RE.finditer(clean):
-            vis = m.group(1) or "package"
-            ret = m.group(2).strip()
-            mname = m.group(3).strip()
-            params = " ".join(m.group(4).split())
-            if mname in SKIP_METHOD_NAMES or mname == cls_name:
-                continue
-            line_no = clean[: m.start()].count("\n") + 1
-            methods.append(
-                JavaMethod(
-                    name=mname,
-                    signature=f"{ret} {mname}({params})",
-                    return_type=ret,
-                    visibility=vis,
-                    line=line_no,
-                )
-            )
-
-        full_name = f"{package}.{cls_name}" if package else cls_name
-        classes.append(
-            JavaClassInfo(
-                name=cls_name,
-                full_name=full_name,
-                package=package,
-                kind=kind,
-                file_path=rel_path,
-                is_test=is_test,
-                extends=extends,
-                implements=implements,
-                imports=imports,
-                methods=methods,
-                line_count=line_count,
-            )
-        )
+            source_roots.add(root_hint)
 
     # Resolve internal class-to-class dependency edges in O(total_tokens) using set intersection
     known_names = {c.name for c in classes}
@@ -301,10 +363,14 @@ def index_java_project(repo_path: str | Path, repo_name: str, file_tree: List[st
     return project_index
 
 
-def run_static_bug_scan(repo_path: str | Path, java_index: JavaProjectIndex) -> List[BugFinding]:
+def run_static_bug_scan(
+    repo_path: str | Path,
+    java_index: JavaProjectIndex,
+    java_sources: Optional[Dict[str, str]] = None,
+) -> List[BugFinding]:
     """
-    Deterministic static analyzer for high-signal Java bug patterns.
-    Used both as hints for the LLM agent and as honest findings in static/offline mode.
+    Deterministic static analyzer for Java code smells / risk patterns.
+    Marks all findings strictly as `static_heuristic` until confirmed by JUnit 5 or AI reasoning.
     """
     findings: List[BugFinding] = []
     root = Path(repo_path)
@@ -313,11 +379,14 @@ def run_static_bug_scan(repo_path: str | Path, java_index: JavaProjectIndex) -> 
     for cls in java_index.classes:
         if cls.is_test:
             continue
-        fpath = root / cls.file_path
-        try:
-            lines = fpath.read_text(encoding="utf-8", errors="ignore").splitlines()
-        except OSError:
-            continue
+        raw_text = java_sources.get(cls.file_path) if java_sources is not None else None
+        if raw_text is None:
+            fpath = root / cls.file_path
+            try:
+                raw_text = fpath.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+        lines = raw_text.splitlines()
 
         for lineno, line in enumerate(lines, start=1):
             stripped = line.strip()
@@ -328,15 +397,17 @@ def run_static_bug_scan(repo_path: str | Path, java_index: JavaProjectIndex) -> 
             if re.search(r'(?:==|!=)\s*"[^"]*"|"[^"]*"\s*(?:==|!=)', stripped):
                 findings.append(
                     BugFinding(
-                        id=f"BUG-{seq:02d}",
+                        id=f"HINT-{seq:02d}",
                         title="String compared with reference equality (== / !=)",
                         severity="high",
+                        verification_status="static_heuristic",
+                        confidence="low",
                         file_path=cls.file_path,
                         line_start=lineno,
                         line_end=lineno,
-                        description=f"Line {lineno} compares a String using `==` or `!=` (`{stripped}`), which compares object references rather than string contents.",
-                        root_cause="Non-interned Strings with identical text (e.g., `new String(...)` or parsed input) fail `==` comparison.",
-                        reproduction_hint='Pass `new String("...")` with the matching literal value and assert the branch triggers.',
+                        description=f"Line {lineno} compares a String using `==` or `!=` (`{stripped}`), which checks object identity rather than value equality.",
+                        root_cause="Non-interned Strings with identical text fail `==` comparison unless the variable is intentionally compared to a sentinel constant.",
+                        reproduction_hint='Pass `new String("...")` with the matching literal value to check if value equality was intended.',
                     )
                 )
                 seq += 1
@@ -345,15 +416,17 @@ def run_static_bug_scan(repo_path: str | Path, java_index: JavaProjectIndex) -> 
             if re.search(r"\b(?:int|long|double|boolean)\s+\w+\s*=\s*\w+\.get\s*\(", stripped):
                 findings.append(
                     BugFinding(
-                        id=f"BUG-{seq:02d}",
+                        id=f"HINT-{seq:02d}",
                         title="Unchecked unboxing of Map.get() can throw NullPointerException",
                         severity="critical",
+                        verification_status="static_heuristic",
+                        confidence="medium",
                         file_path=cls.file_path,
                         line_start=lineno,
                         line_end=lineno,
                         description=f"Line {lineno} unboxes the result of `.get(...)` directly into a primitive (`{stripped}`).",
                         root_cause="When the key is absent, `Map.get()` returns `null` and auto-unboxing throws `NullPointerException`.",
-                        reproduction_hint="Call the method with a missing/unknown key and observe `NullPointerException`.",
+                        reproduction_hint="Call the method with a missing/unknown key and observe whether `NullPointerException` is thrown.",
                     )
                 )
                 seq += 1
@@ -362,15 +435,17 @@ def run_static_bug_scan(repo_path: str | Path, java_index: JavaProjectIndex) -> 
             if re.search(r"\(\s*[A-Za-z_]\w*\s*/\s*100\s*\)", stripped):
                 findings.append(
                     BugFinding(
-                        id=f"BUG-{seq:02d}",
-                        title="Integer division by 100 truncates percentage to zero",
+                        id=f"HINT-{seq:02d}",
+                        title="Integer division by 100 may truncate percentage to zero",
                         severity="high",
+                        verification_status="static_heuristic",
+                        confidence="medium",
                         file_path=cls.file_path,
                         line_start=lineno,
                         line_end=lineno,
-                        description=f"Line {lineno} divides an integer percentage by 100 before multiplying (`{stripped}`).",
-                        root_cause="In Java integer arithmetic, any `percent < 100` yields `percent / 100 == 0`.",
-                        reproduction_hint="Invoke with a percentage such as 10 or 20 and verify the computed discount is non-zero.",
+                        description=f"Line {lineno} divides an integer expression by 100 inside parentheses (`{stripped}`).",
+                        root_cause="In Java integer arithmetic, any value `< 100` yields `value / 100 == 0`.",
+                        reproduction_hint="Invoke with a percentage such as 10 or 20 and verify the result is non-zero.",
                     )
                 )
                 seq += 1
@@ -379,15 +454,17 @@ def run_static_bug_scan(repo_path: str | Path, java_index: JavaProjectIndex) -> 
             if re.search(r"catch\s*\([^)]+\)\s*\{\s*\}", stripped):
                 findings.append(
                     BugFinding(
-                        id=f"BUG-{seq:02d}",
-                        title="Empty catch block silently swallows exception",
+                        id=f"HINT-{seq:02d}",
+                        title="Empty catch block silently ignores exception",
                         severity="medium",
+                        verification_status="static_heuristic",
+                        confidence="low",
                         file_path=cls.file_path,
                         line_start=lineno,
                         line_end=lineno,
-                        description=f"Line {lineno} catches an exception and discards it without logging or rethrowing.",
-                        root_cause="Swallowed exceptions hide failure states and corrupt downstream execution.",
-                        reproduction_hint="Trigger the error condition and assert an exception or safe fallback is surfaced.",
+                        description=f"Line {lineno} catches an exception with an empty body (`{stripped}`).",
+                        root_cause="Swallowed exceptions can hide failure states unless explicitly intended as a no-op fallback.",
+                        reproduction_hint="Inspect surrounding control flow or verify with Gemini AI whether ignoring this exception is intentional.",
                     )
                 )
                 seq += 1

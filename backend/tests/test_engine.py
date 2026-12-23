@@ -12,7 +12,12 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from engine.agent import run_investigation_agent
+from engine.agent import (
+    analyze_method_with_ai,
+    ask_codebase_question,
+    review_pull_request_with_ai,
+    run_investigation_agent,
+)
 from engine.github_pr import build_pr_body, build_pr_title, create_pull_request
 from engine.java_index import index_java_project, run_static_bug_scan
 from engine.runner import extract_missing_packages, sanitize_output
@@ -355,3 +360,151 @@ def test_runner_sanitizes_device_paths_and_detects_missing_deps(tmp_path: Path):
     assert "src/test/java/org/apache/FooTest.java:22" in cleaned
     missing = extract_missing_packages(cleaned)
     assert missing == ["org.hamcrest", "org.openjdk.jmh.annotations"]
+
+
+def test_method_end_lines_and_two_tier_bug_status(tmp_path: Path):
+    repo_dir = tmp_path / "demo_two_tier"
+    clone_repository(DEMO_REPO_URL, repo_dir, cache_dir=CACHE_DIR)
+    try:
+        files, nf, nl, langs = scan_repository(repo_dir)
+        idx = index_java_project(repo_dir, "buggy-java-shop", files)
+
+        # Every indexed method should have an accurate brace-balanced end_line >= line
+        discount_cls = next(c for c in idx.classes if c.name == "DiscountPolicy")
+        assert len(discount_cls.methods) >= 2
+        for m in discount_cls.methods:
+            assert m.line >= 1
+            assert m.end_line >= m.line
+
+        # Static pre-scan alone must strictly label findings as static_heuristic
+        static_only = run_static_bug_scan(repo_dir, idx)
+        assert static_only
+        assert all(b.verification_status == "static_heuristic" for b in static_only)
+
+        # After demo JUnit fail -> pass verification, bugs upgrade to test_verified
+        report = run_investigation_agent(
+            repo_dir=repo_dir,
+            repo_name="buggy-java-shop",
+            repo_url=DEMO_REPO_URL,
+            is_demo=True,
+            file_tree=files,
+            total_files=nf,
+            total_lines=nl,
+            languages=langs,
+            java_index=idx,
+            cache_dir=CACHE_DIR,
+            api_key="",
+        )
+        assert all(b.verification_status == "test_verified" for b in report.bugs)
+    finally:
+        safe_rmtree(repo_dir)
+
+
+def test_ai_suite_ask_method_and_pr_review(tmp_path: Path):
+    repo_dir = tmp_path / "ai_suite_demo"
+    clone_repository(DEMO_REPO_URL, repo_dir, cache_dir=CACHE_DIR)
+    try:
+        files, nf, nl, langs = scan_repository(repo_dir)
+        idx = index_java_project(repo_dir, "buggy-java-shop", files)
+        sources = {
+            c.file_path: (repo_dir / c.file_path).read_text(encoding="utf-8")
+            for c in idx.classes
+        }
+        report = run_investigation_agent(
+            repo_dir=repo_dir,
+            repo_name="buggy-java-shop",
+            repo_url=DEMO_REPO_URL,
+            is_demo=True,
+            file_tree=files,
+            total_files=nf,
+            total_lines=nl,
+            languages=langs,
+            java_index=idx,
+            cache_dir=CACHE_DIR,
+            api_key="",
+            java_sources=sources,
+        )
+
+        # 1. Ask the Codebase
+        fake_ask = SimpleNamespace(
+            interactions=SimpleNamespace(
+                create=lambda **kw: SimpleNamespace(
+                    steps=[],
+                    output_text="`OrderCalculator` checks coupons at `OrderCalculator.java:32`.",
+                )
+            )
+        )
+        ask_res = ask_codebase_question(
+            report=report,
+            sources=sources,
+            question="How does OrderCalculator apply coupons?",
+            client_override=fake_ask,
+        )
+        assert "OrderCalculator" in ask_res["answer"]
+        assert len(ask_res["citations"]) >= 1
+
+        # 2. Method Explainer & JUnit 5 Test Generator
+        fake_explain = SimpleNamespace(
+            interactions=SimpleNamespace(
+                create=lambda **kw: SimpleNamespace(steps=[], output_text="**Purpose:** Computes bulk discount.")
+            )
+        )
+        exp_res = analyze_method_with_ai(
+            report=report,
+            file_path="src/main/java/com/demo/shop/DiscountPolicy.java",
+            class_name="DiscountPolicy",
+            method_name="calculateBulkDiscountCents",
+            signature="int calculateBulkDiscountCents(int subtotalCents, int quantity)",
+            snippet="public int calculateBulkDiscountCents(int subtotalCents, int quantity) { return 0; }",
+            action="explain",
+            client_override=fake_explain,
+        )
+        assert "Purpose" in exp_res["content"]
+
+        fake_test = SimpleNamespace(
+            interactions=SimpleNamespace(
+                create=lambda **kw: SimpleNamespace(
+                    steps=[],
+                    output_text="```java\nclass DiscountPolicyExtraTest { @Test void works() {} }\n```",
+                )
+            )
+        )
+        test_res = analyze_method_with_ai(
+            report=report,
+            file_path="src/main/java/com/demo/shop/DiscountPolicy.java",
+            class_name="DiscountPolicy",
+            method_name="calculateBulkDiscountCents",
+            signature="int calculateBulkDiscountCents(int subtotalCents, int quantity)",
+            snippet="public int calculateBulkDiscountCents(int subtotalCents, int quantity) { return 0; }",
+            action="generate_test",
+            client_override=fake_test,
+        )
+        assert "DiscountPolicyExtraTest" in test_res["code"]
+
+        # 3. AI PR & Security Risk Review
+        fake_review = SimpleNamespace(
+            interactions=SimpleNamespace(
+                create=lambda **kw: SimpleNamespace(
+                    steps=[],
+                    output_text=json.dumps(
+                        {
+                            "risk_level": "low",
+                            "summary": "All 6 JUnit 5 tests pass after surgical fixes.",
+                            "security_checks": ["No untrusted input execution"],
+                            "regression_risks": ["Verify boundary quantity == 10"],
+                            "suggested_improvements": ["Add parameterized boundary tests"],
+                        }
+                    ),
+                )
+            )
+        )
+        rev_res = review_pull_request_with_ai(
+            report=report,
+            pr_title="fix: resolve demo shop bugs",
+            pr_body="Fixes 5 bugs",
+            client_override=fake_review,
+        )
+        assert rev_res["risk_level"] == "low"
+        assert len(rev_res["security_checks"]) == 1
+    finally:
+        safe_rmtree(repo_dir)

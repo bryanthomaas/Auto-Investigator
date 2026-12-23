@@ -1,4 +1,4 @@
-from typing import List, Optional, Literal
+from typing import Dict, List, Optional, Literal
 from pydantic import BaseModel, Field
 
 
@@ -8,6 +8,7 @@ class JavaMethod(BaseModel):
     return_type: str = ""
     visibility: str = "package"
     line: int = 0
+    end_line: int = 0
 
 
 class JavaClassInfo(BaseModel):
@@ -47,6 +48,8 @@ class BugFinding(BaseModel):
     id: str
     title: str
     severity: Literal["critical", "high", "medium", "low"] = "medium"
+    verification_status: Literal["test_verified", "ai_verified", "static_heuristic"] = "static_heuristic"
+    confidence: Literal["high", "medium", "low"] = "medium"
     file_path: str
     line_start: int = 1
     line_end: int = 1
@@ -137,3 +140,5 @@ class InvestigationReport(BaseModel):
     tool_trace: List[ToolTraceEvent] = Field(default_factory=list)
     file_tree: List[str] = Field(default_factory=list)
     pull_request: Optional[PullRequestResult] = None
+    timings_ms: Dict[str, int] = Field(default_factory=dict)
+    cache_hit: bool = False

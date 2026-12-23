@@ -778,6 +778,7 @@ def run_investigation_agent(
     max_steps: Optional[int] = None,
     on_event: ProgressCallback = None,
     gemini_client_override: Any = None,
+    java_sources: Optional[Dict[str, str]] = None,
 ) -> InvestigationReport:
     """
     Runs the complete autonomous investigation pipeline:
@@ -796,7 +797,11 @@ def run_investigation_agent(
     if java_index.build_tool != "non-java" and has_existing_tests:
         toolbox.execute("run_tests", {"stage": "baseline"})
 
-    static_bugs = run_static_bug_scan(root, java_index) if java_index.build_tool != "non-java" else []
+    static_bugs = (
+        run_static_bug_scan(root, java_index, java_sources=java_sources)
+        if java_index.build_tool != "non-java"
+        else []
+    )
     if is_demo:
         # Ensure off-by-one bulk threshold and negative quantity bugs are also captured explicitly
         extra_demo_bugs = [
@@ -804,6 +809,8 @@ def run_investigation_agent(
                 id=f"BUG-{len(static_bugs) + 1:02d}",
                 title="Off-by-one bulk discount threshold (> 10 instead of >= 10)",
                 severity="medium",
+                verification_status="static_heuristic",
+                confidence="high",
                 file_path="src/main/java/com/demo/shop/DiscountPolicy.java",
                 line_start=16,
                 line_end=18,
@@ -815,6 +822,8 @@ def run_investigation_agent(
                 id=f"BUG-{len(static_bugs) + 2:02d}",
                 title="InventoryService.reserve accepts negative quantities",
                 severity="high",
+                verification_status="static_heuristic",
+                confidence="high",
                 file_path="src/main/java/com/demo/shop/InventoryService.java",
                 line_start=27,
                 line_end=33,
@@ -866,7 +875,8 @@ def run_investigation_agent(
                         pass
                     toolbox.generated_tests.pop(tpath, None)
 
-        if not toolbox.proposed_changes:
+        # Never apply unverified speculative patches to external repos that couldn't compile locally
+        if not toolbox.proposed_changes and (is_demo or not baseline_missing_deps):
             _apply_safe_static_fixes(toolbox, root, java_index, is_demo=is_demo)
 
         if toolbox.proposed_changes and not baseline_missing_deps:
@@ -891,9 +901,17 @@ def run_investigation_agent(
 
     # Mark proposed changes verified if the latest test run compiled with 0 failures & 0 errors
     latest_run = toolbox.test_runs[-1] if toolbox.test_runs else None
+    had_repro_failure = any(r.compiled and (r.failed > 0 or r.errors > 0) for r in toolbox.test_runs)
     latest_green = bool(latest_run and latest_run.compiled and latest_run.failed == 0 and latest_run.errors == 0)
     for ch in toolbox.proposed_changes.values():
         ch.verified_by_tests = latest_green
+
+    # Upgrade demo / test-proven bugs to test_verified; keep unverified static scans strictly static_heuristic
+    if is_demo and had_repro_failure and latest_green:
+        for i, bug in enumerate(static_bugs, start=1):
+            bug.id = f"BUG-{i:02d}"
+            bug.verification_status = "test_verified"
+            bug.confidence = "high"
 
     git_diff = get_working_diff(root)
 
@@ -906,6 +924,8 @@ def run_investigation_agent(
 
     if ai_result:
         ai_bugs: List[BugFinding] = []
+        bug_status = "test_verified" if (had_repro_failure and latest_green) else "ai_verified"
+        bug_conf = "high" if bug_status == "test_verified" else "medium"
         for idx_i, item in enumerate(ai_result.get("bugs", []), start=1):
             if isinstance(item, dict) and item.get("title") and item.get("file_path"):
                 sev = str(item.get("severity", "medium")).lower()
@@ -916,6 +936,8 @@ def run_investigation_agent(
                         id=str(item.get("id") or f"BUG-{idx_i:02d}"),
                         title=str(item["title"]),
                         severity=sev,
+                        verification_status=bug_status,
+                        confidence=bug_conf,
                         file_path=str(item["file_path"]),
                         line_start=int(item.get("line_start") or 1),
                         line_end=int(item.get("line_end") or item.get("line_start") or 1),
@@ -965,11 +987,14 @@ def run_investigation_agent(
 
     prod_count = sum(1 for c in java_index.classes if not c.is_test)
     test_count = sum(1 for c in java_index.classes if c.is_test)
+    verified_cnt = sum(1 for b in static_bugs if b.verification_status in ("test_verified", "ai_verified"))
+    hint_cnt = len(static_bugs) - verified_cnt
     overview_md = (
         f"Indexed **{prod_count}** production classes and **{test_count}** test classes across "
         f"**{total_files}** files ({total_lines:,} lines) using `{framework_label}` with "
         f"**{len(java_index.dependency_edges)}** internal dependency edges.\n\n"
-        f"- **Potential bugs identified:** {len(static_bugs)}\n"
+        f"- **Test-verified bugs:** {verified_cnt}\n"
+        f"- **Static code smell hints (unverified offline):** {hint_cnt}\n"
         f"- **JUnit 5 test files generated:** {len(toolbox.generated_tests)}\n"
         f"- **Proposed code patches:** {len(toolbox.proposed_changes)}"
         + (" (verified passing)" if latest_green and toolbox.proposed_changes else "")
@@ -1010,3 +1035,238 @@ def run_investigation_agent(
         tool_trace=toolbox.tool_trace,
         file_tree=file_tree[:200],
     )
+
+
+def _call_gemini_text(
+    prompt: str,
+    api_key: Optional[str] = None,
+    client_override: Any = None,
+) -> Tuple[str, str]:
+    """Single-turn Gemini text generation with automatic primary -> fallback model retry."""
+    effective_key = (api_key or settings.gemini_api_key or "").strip()
+    if client_override is None and (not effective_key or effective_key.lower() == "placeholder"):
+        raise ValueError("A Gemini API key is required for interactive AI features. Add your key in the top-right API keys menu.")
+
+    client = client_override or genai.Client(api_key=effective_key)
+    models_to_try = [settings.gemini_model]
+    if settings.gemini_fallback_model and settings.gemini_fallback_model != settings.gemini_model:
+        models_to_try.append(settings.gemini_fallback_model)
+
+    last_err = ""
+    for model in models_to_try:
+        try:
+            if hasattr(client, "interactions") and hasattr(client.interactions, "create"):
+                inter = client.interactions.create(model=model, input=prompt)
+                _, text = _extract_interaction_output(inter)
+            else:
+                resp = client.models.generate_content(model=model, contents=prompt)
+                text = (getattr(resp, "text", None) or "").strip()
+            if text:
+                return text, model
+            raise RuntimeError("Gemini returned an empty response.")
+        except Exception as exc:
+            last_err = str(exc)
+            if _is_capacity_or_rate_limit(exc) and model != models_to_try[-1]:
+                continue
+            raise RuntimeError(f"Gemini request failed ({model}): {last_err[:220]}") from exc
+
+    raise RuntimeError(f"Gemini unavailable: {last_err[:220]}")
+
+
+def ask_codebase_question(
+    report: InvestigationReport,
+    sources: Dict[str, str],
+    question: str,
+    history: Optional[List[Dict[str, str]]] = None,
+    api_key: Optional[str] = None,
+    client_override: Any = None,
+) -> Dict[str, Any]:
+    """Grounded 'Ask the Codebase' Q&A backed by indexed Java classes, bugs, test runs, and source excerpts."""
+    q_clean = question.strip()
+    if not q_clean:
+        raise ValueError("Question cannot be empty.")
+
+    tokens = {t.lower() for t in re.findall(r"[A-Za-z_][A-Za-z0-9_]{2,}", q_clean)}
+    scored: List[Tuple[int, str, str]] = []
+    for cls in report.java_index.classes:
+        score = 0
+        if cls.name.lower() in tokens or cls.name.lower() in q_clean.lower():
+            score += 12
+        if cls.package.lower() in q_clean.lower() and cls.package:
+            score += 4
+        for m in cls.methods:
+            if m.name.lower() in tokens:
+                score += 8
+        for t in tokens:
+            if t in cls.file_path.lower():
+                score += 3
+        if not cls.is_test:
+            score += 1
+        scored.append((score, cls.name, cls.file_path))
+
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    selected_paths = [fp for _, _, fp in scored[:5] if fp in sources]
+    if not selected_paths:
+        selected_paths = list(sources.keys())[:4]
+
+    excerpts = []
+    citations = []
+    budget = 14_000
+    for fp in selected_paths:
+        raw = sources.get(fp, "")
+        if not raw:
+            continue
+        lines = raw.splitlines()[:180]
+        numbered = "\n".join(f"{i}: {ln}" for i, ln in enumerate(lines, start=1))
+        chunk = f"### File: {fp}\n```java\n{numbered}\n```"
+        if len(chunk) > budget:
+            chunk = chunk[:budget]
+        excerpts.append(chunk)
+        budget -= len(chunk)
+        cls_match = next((c for c in report.java_index.classes if c.file_path == fp), None)
+        citations.append({"file_path": fp, "class_name": cls_match.name if cls_match else Path(fp).stem, "line": 1})
+        if budget <= 1000:
+            break
+
+    bug_lines = [
+        f"- {b.id} [{b.verification_status}/{b.severity}] {b.title} ({b.file_path}:{b.line_start})"
+        for b in report.bugs[:12]
+    ]
+    run_lines = [
+        f"- Stage {r.stage}: compiled={r.compiled}, passed={r.passed}, failed={r.failed}, errors={r.errors}"
+        for r in report.test_runs
+    ]
+    history_text = ""
+    if history:
+        recent = history[-6:]
+        history_text = "\n".join(
+            f"{m.get('role', 'user').upper()}: {str(m.get('content', ''))[:400]}"
+            for m in recent
+        )
+
+    prompt = (
+        "You are a senior Java Staff Engineer answering questions about an investigated repository.\n"
+        "Rules:\n"
+        "- Be concise, accurate, and grounded strictly in the provided repository context.\n"
+        "- Cite exact `file_path:line` references when referring to code.\n"
+        "- Clearly distinguish test-verified bugs from unverified static hints.\n\n"
+        f"Repository: {report.repo_name} ({report.detected_framework})\n"
+        f"Classes indexed: {len(report.java_index.classes)} | Dependency edges: {len(report.java_index.dependency_edges)}\n\n"
+        f"Findings:\n{chr(10).join(bug_lines) or 'None'}\n\n"
+        f"Test Runs:\n{chr(10).join(run_lines) or 'None'}\n\n"
+        f"Relevant Source Excerpts:\n{chr(10).join(excerpts) or 'No source excerpts available.'}\n\n"
+        + (f"Recent Conversation:\n{history_text}\n\n" if history_text else "")
+        + f"User Question: {q_clean}\n\nAnswer in clean Markdown:"
+    )
+
+    answer, model = _call_gemini_text(prompt, api_key=api_key, client_override=client_override)
+    return {"answer": answer, "citations": citations, "model": model}
+
+
+def analyze_method_with_ai(
+    report: InvestigationReport,
+    file_path: str,
+    class_name: str,
+    method_name: str,
+    signature: str,
+    snippet: str,
+    action: str = "explain",
+    api_key: Optional[str] = None,
+    client_override: Any = None,
+) -> Dict[str, Any]:
+    """On-demand Method Explainer or JUnit 5 Test Generator for any indexed Java method."""
+    if action not in ("explain", "generate_test"):
+        raise ValueError("action must be 'explain' or 'generate_test'.")
+
+    cls_obj = next((c for c in report.java_index.classes if c.file_path == file_path), None)
+    pkg = cls_obj.package if cls_obj else ""
+    deps = ", ".join(cls_obj.depends_on[:10]) if cls_obj and cls_obj.depends_on else "None"
+
+    if action == "explain":
+        prompt = (
+            "You are a Staff Java Engineer explaining a single method concisely for a code review.\n"
+            f"Repository: {report.repo_name}\n"
+            f"Class: {class_name} (package: {pkg or 'default'}, file: {file_path}, internal deps: {deps})\n"
+            f"Method signature: `{signature}`\n\n"
+            f"Source code:\n```java\n{snippet[:6000]}\n```\n\n"
+            "Return concise Markdown with 4 short bullets:\n"
+            "1. **Purpose** (1 sentence)\n"
+            "2. **Behavior & Side Effects**\n"
+            "3. **Edge Cases & Potential Pitfalls** (nulls, bounds, concurrency, overflow)\n"
+            "4. **Complexity** (Time & Space)"
+        )
+        text, model = _call_gemini_text(prompt, api_key=api_key, client_override=client_override)
+        return {"action": action, "content": text, "code": "", "model": model}
+
+    prompt = (
+        "You are a Senior Java Test Engineer writing a clean, idiomatic JUnit 5 unit test.\n"
+        f"Repository: {report.repo_name}\n"
+        f"Package: {pkg or '(default package)'}\n"
+        f"Class: {class_name} ({file_path})\n"
+        f"Target method: `{signature}`\n\n"
+        f"Method source:\n```java\n{snippet[:6000]}\n```\n\n"
+        "Write a focused JUnit 5 (`org.junit.jupiter.api.Test`, `Assertions.*`) test class with 2–4 high-signal test methods "
+        "covering normal behavior and key boundary/null edge cases. Return ONLY the Java code (inside a single ```java fenced block)."
+    )
+    text, model = _call_gemini_text(prompt, api_key=api_key, client_override=client_override)
+    code_match = re.search(r"```(?:java)?\s*(.*?)```", text, flags=re.DOTALL)
+    code = code_match.group(1).strip() if code_match else text.strip()
+    return {"action": action, "content": text, "code": code, "model": model}
+
+
+def review_pull_request_with_ai(
+    report: InvestigationReport,
+    pr_title: str = "",
+    pr_body: str = "",
+    api_key: Optional[str] = None,
+    client_override: Any = None,
+) -> Dict[str, Any]:
+    """AI PR & Security Risk Review auditing proposed diff, test runs, and findings."""
+    diff_excerpt = (report.git_diff or "No diff generated yet.")[:10_000]
+    runs_summary = "\n".join(
+        f"- {r.stage}: compiled={r.compiled}, passed={r.passed}, failed={r.failed}, errors={r.errors}"
+        for r in report.test_runs
+    ) or "No test runs."
+    bugs_summary = "\n".join(
+        f"- {b.id} [{b.verification_status}/{b.severity}] {b.title} ({b.file_path}:{b.line_start})"
+        for b in report.bugs[:10]
+    ) or "None."
+
+    prompt = (
+        "You are a Principal Software Engineer conducting a pre-merge PR & security risk review.\n"
+        f"Repository: {report.repo_name} ({report.detected_framework})\n"
+        f"PR Title: {pr_title}\n"
+        f"Test Runs:\n{runs_summary}\n"
+        f"Findings:\n{bugs_summary}\n\n"
+        f"Unified Diff:\n```diff\n{diff_excerpt}\n```\n\n"
+        "Return ONLY valid JSON (no markdown fences) matching:\n"
+        '{\n'
+        '  "risk_level": "low|medium|high",\n'
+        '  "summary": "2-sentence executive assessment of merge readiness.",\n'
+        '  "security_checks": ["bullet 1", "bullet 2"],\n'
+        '  "regression_risks": ["bullet 1", "bullet 2"],\n'
+        '  "suggested_improvements": ["bullet 1", "bullet 2"]\n'
+        '}'
+    )
+    raw, model = _call_gemini_text(prompt, api_key=api_key, client_override=client_override)
+    parsed = _parse_json_object(raw)
+    if parsed:
+        risk = str(parsed.get("risk_level", "medium")).lower()
+        if risk not in ("low", "medium", "high"):
+            risk = "medium"
+        return {
+            "risk_level": risk,
+            "summary": str(parsed.get("summary", raw[:300])),
+            "security_checks": [str(x) for x in parsed.get("security_checks", [])][:6],
+            "regression_risks": [str(x) for x in parsed.get("regression_risks", [])][:6],
+            "suggested_improvements": [str(x) for x in parsed.get("suggested_improvements", [])][:6],
+            "model": model,
+        }
+    return {
+        "risk_level": "medium",
+        "summary": raw[:500],
+        "security_checks": [],
+        "regression_risks": [],
+        "suggested_improvements": [],
+        "model": model,
+    }

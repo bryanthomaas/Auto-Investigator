@@ -1,10 +1,11 @@
 import asyncio
 import uuid
 from pathlib import Path
-from typing import Optional
+from typing import Dict, List, Literal, Optional
 
-from fastapi import FastAPI, HTTPException, status
+from fastapi import FastAPI, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -30,6 +31,7 @@ app.add_middleware(
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization"],
 )
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 
 
 class ValidateKeyRequest(BaseModel):
@@ -50,6 +52,29 @@ class CreatePRRequest(BaseModel):
     title: Optional[str] = Field(default=None, max_length=256)
     body: Optional[str] = None
     include_tests: bool = True
+
+
+class AskCodebaseRequest(BaseModel):
+    question: str = Field(..., min_length=2, max_length=1200)
+    history: List[Dict[str, str]] = Field(default_factory=list)
+    api_key: Optional[str] = None
+
+
+class MethodAIRequest(BaseModel):
+    file_path: str = Field(..., min_length=1, max_length=400)
+    class_name: str = Field(..., min_length=1, max_length=200)
+    method_name: str = Field(..., min_length=1, max_length=200)
+    signature: str = Field(default="", max_length=500)
+    start_line: int = Field(default=1, ge=1)
+    end_line: Optional[int] = Field(default=None, ge=1)
+    action: Literal["explain", "generate_test"] = "explain"
+    api_key: Optional[str] = None
+
+
+class PRReviewRequest(BaseModel):
+    title: str = Field(default="", max_length=300)
+    body: str = Field(default="", max_length=20_000)
+    api_key: Optional[str] = None
 
 
 @app.get("/api/health")
@@ -143,6 +168,77 @@ async def create_job_pull_request(job_id: uuid.UUID, request: CreatePRRequest):
             include_tests=request.include_tests,
         )
         return pr.model_dump()
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get("/api/job/{job_id}/snippet")
+async def get_job_code_snippet(
+    job_id: uuid.UUID,
+    file: str = Query(..., min_length=1, max_length=400),
+    start_line: int = Query(default=1, ge=1),
+    end_line: Optional[int] = Query(default=None, ge=1),
+):
+    try:
+        return await asyncio.to_thread(
+            job_manager.get_code_snippet, str(job_id), file, start_line, end_line
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/api/job/{job_id}/ask")
+async def ask_job_codebase(job_id: uuid.UUID, request: AskCodebaseRequest):
+    try:
+        return await job_manager.ask_codebase(
+            job_id=str(job_id),
+            question=request.question,
+            history=request.history,
+            api_key=request.api_key,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/api/job/{job_id}/ai/method")
+async def analyze_job_method(job_id: uuid.UUID, request: MethodAIRequest):
+    try:
+        return await job_manager.analyze_method(
+            job_id=str(job_id),
+            file_path=request.file_path,
+            class_name=request.class_name,
+            method_name=request.method_name,
+            signature=request.signature,
+            start_line=request.start_line,
+            end_line=request.end_line,
+            action=request.action,
+            api_key=request.api_key,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/api/job/{job_id}/ai/pr-review")
+async def review_job_pr(job_id: uuid.UUID, request: PRReviewRequest):
+    try:
+        return await job_manager.review_pr(
+            job_id=str(job_id),
+            pr_title=request.title,
+            pr_body=request.body,
+            api_key=request.api_key,
+        )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
