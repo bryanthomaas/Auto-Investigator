@@ -18,7 +18,6 @@ import { Button, Card, Badge } from '../ui/primitives';
 
 const GuideModal = lazy(() => import('../common/GuideModal'));
 
-// Real public Java GitHub repositories only (no fake local demo fixture)
 const SAMPLE_REPOS = [
   { label: 'junit-team/junit5-samples', url: 'https://github.com/junit-team/junit5-samples' },
   { label: 'google/gson', url: 'https://github.com/google/gson' },

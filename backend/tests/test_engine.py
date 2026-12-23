@@ -708,3 +708,19 @@ def test_sanitize_api_key_strips_env_prefix_and_quotes():
     assert _sanitize_api_key('  GEMINI_API_KEY="AIzaTest12345"  ') == "AIzaTest12345"
     assert _sanitize_api_key("export GOOGLE_API_KEY='AIzaKey99'") == "AIzaKey99"
     assert _sanitize_api_key("Bearer AIzaBearer77\n") == "AIzaBearer77"
+
+
+def test_static_scan_ignores_bitset_ternary_get(tmp_path: Path):
+    src_file = tmp_path / "BitSetAdapter.java"
+    src_file.write_text(
+        "class BitSetAdapter {\n"
+        "  int readBit(java.util.BitSet src, int i) {\n"
+        "    int value = src.get(i) ? 1 : 0;\n"
+        "    return value;\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    idx = index_java_project(tmp_path, "bitset-test", ["BitSetAdapter.java"])
+    bugs = run_static_bug_scan(tmp_path, idx)
+    assert bugs == []

@@ -310,8 +310,7 @@ def index_java_project(
 ) -> JavaProjectIndex:
     """
     Indexes Java build files, classes, methods, and internal/external dependencies.
-    Accepts pre-loaded java_sources from single-pass repo scan to eliminate duplicate I/O.
-    shortcut: regex/comment-stripped Java parser instead of full javac AST; upgrade to tree-sitter-java if complex nested generics need exact AST.
+    Uses comment-stripped regex parsing (fast, zero-JVM indexing) and accepts pre-loaded sources.
     """
     root = Path(repo_path)
     build_tool = "plain-javac"
@@ -472,24 +471,30 @@ def run_static_bug_scan(
                 )
                 seq += 1
 
-            # 2. Unboxed Map.get() directly assigned to primitive -> NullPointerException
-            if re.search(r"\b(?:int|long|double|boolean)\s+\w+\s*=\s*\w+\.get\s*\(", stripped):
-                findings.append(
-                    BugFinding(
-                        id=f"HINT-{seq:02d}",
-                        title="Unchecked unboxing of Map.get() can throw NullPointerException",
-                        severity="critical",
-                        verification_status="static_heuristic",
-                        confidence="medium",
-                        file_path=cls.file_path,
-                        line_start=lineno,
-                        line_end=lineno,
-                        description=f"Line {lineno} unboxes the result of `.get(...)` directly into a primitive (`{stripped}`).",
-                        root_cause="When the key is absent, `Map.get()` returns `null` and auto-unboxing throws `NullPointerException`.",
-                        reproduction_hint="Call the method with a missing/unknown key and observe whether `NullPointerException` is thrown.",
+            # Unboxed Map.get() directly assigned to a primitive (skip ternary expressions & BitSet/List numeric index calls)
+            unbox_m = re.search(
+                r"\b(?:int|long|double|boolean)\s+\w+\s*=\s*\w+\.get\s*\(([^)]+)\)\s*;",
+                stripped,
+            )
+            if unbox_m and "?" not in stripped:
+                arg = unbox_m.group(1).strip()
+                if not re.fullmatch(r"\d+|[ijk]|idx|index|pos|offset", arg):
+                    findings.append(
+                        BugFinding(
+                            id=f"HINT-{seq:02d}",
+                            title="Unchecked unboxing of Map.get() can throw NullPointerException",
+                            severity="critical",
+                            verification_status="static_heuristic",
+                            confidence="medium",
+                            file_path=cls.file_path,
+                            line_start=lineno,
+                            line_end=lineno,
+                            description=f"Line {lineno} unboxes the result of `.get(...)` directly into a primitive (`{stripped}`).",
+                            root_cause="When the key is absent, `Map.get()` returns `null` and auto-unboxing throws `NullPointerException`.",
+                            reproduction_hint="Call the method with a missing/unknown key and observe whether `NullPointerException` is thrown.",
+                        )
                     )
-                )
-                seq += 1
+                    seq += 1
 
             # 3. Integer division by 100 before multiplication -> truncates percentage to 0
             if re.search(r"\(\s*[A-Za-z_]\w*\s*/\s*100\s*\)", stripped):

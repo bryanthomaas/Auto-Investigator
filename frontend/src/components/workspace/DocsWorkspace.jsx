@@ -3,6 +3,7 @@ import axios from 'axios';
 import TopHeader from './TopHeader';
 import DocsSidebar from './DocsSidebar';
 import MarkdownViewer from './MarkdownViewer';
+import QueuedThinkingOrb from '../common/QueuedThinkingOrb';
 import { useToast } from '../../context/ToastContext';
 import { Button, Card, Badge, PageHeader } from '../ui/primitives';
 
@@ -13,8 +14,9 @@ const GuideModal = lazy(() => import('../common/GuideModal'));
 
 const EMPTY = [];
 const DiagramFallback = () => (
-  <Card className="h-[540px] flex items-center justify-center font-mono text-[13.5px] text-[var(--text-muted)]">
-    Loading architecture diagram...
+  <Card className="h-[540px] flex items-center justify-center gap-3 font-mono text-[13.5px] text-[var(--text-muted)]">
+    <QueuedThinkingOrb size={32} label="Loading architecture diagram" />
+    <span>Loading architecture diagram...</span>
   </Card>
 );
 import {
@@ -29,7 +31,6 @@ import {
   FlaskConical,
   GitPullRequest,
   Info,
-  Loader2,
   Package,
   Search,
   ShieldAlert,
@@ -313,17 +314,19 @@ export default function DocsWorkspace({
   );
   const totalStaticHints = bugs.length - totalVerifiedBugs;
 
-  // Dynamic (non-hardcoded) explanation summarizing the actual static rules matched in this repo
   const dynamicStaticHintSummary = useMemo(() => {
     if (!staticHints.length) return '';
     const uniquePatterns = Array.from(new Set(staticHints.map((h) => h.title))).slice(0, 3);
     const patternList = uniquePatterns.join('; ');
+    const aiUsed = Boolean(hasGemini || report?.mode === 'ai');
     const buildNote =
       report?.test_runs?.some((r) => r.missing_dependencies?.length > 0)
         ? `Because ${repoDisplay} requires external Maven/Gradle dependencies to compile locally, these ${staticHints.length} finding(s) could not be executed in JUnit 5.`
-        : `These ${staticHints.length} finding(s) in ${repoDisplay} were flagged by offline static rules without AI semantic verification.`;
-    return `${buildNote} Triggered rules: ${patternList}. Inspect surrounding context or enable AI Mode to confirm whether each pattern is a real defect or intentional code.`;
-  }, [staticHints, repoDisplay, report?.test_runs]);
+        : `These ${staticHints.length} finding(s) in ${repoDisplay} were flagged by static rules without JUnit execution.`;
+    return aiUsed
+      ? `${buildNote} Triggered rules: ${patternList}. Inspect surrounding context to verify whether each pattern is a real defect or intentional code.`
+      : `${buildNote} Triggered rules: ${patternList}. Inspect surrounding context or add a Gemini key to verify each pattern.`;
+  }, [staticHints, repoDisplay, report?.test_runs, report?.mode, hasGemini]);
 
   const firstFailingRun = testRuns.find((r) => r.failed > 0 || r.errors > 0);
   const latestRun = testRuns[testRuns.length - 1];
@@ -515,11 +518,17 @@ export default function DocsWorkspace({
 
         <main
           ref={mainRef}
-          className={`flex-1 overflow-y-auto ${
-            activeSection === 'file_tree' ? 'px-4 py-4 md:px-6 md:py-5' : 'px-6 py-7 md:px-10 md:py-8'
+          className={`flex-1 ${
+            activeSection === 'file_tree'
+              ? 'overflow-hidden px-4 py-3 md:px-6 md:py-4 flex flex-col'
+              : 'overflow-y-auto px-6 py-7 md:px-10 md:py-8'
           }`}
         >
-          <div className={`${activeSection === 'file_tree' ? 'max-w-none' : 'max-w-[1440px]'} mx-auto w-full`}>
+          <div
+            className={`${
+              activeSection === 'file_tree' ? 'max-w-none flex-1 min-h-0 flex flex-col' : 'max-w-[1440px]'
+            } mx-auto w-full`}
+          >
             {report?.llm_warning && (
               <div className="mb-6 px-4 py-3.5 rounded-[10px] bg-[var(--warning-soft)] border border-[var(--warning-border)] text-[var(--warning-ink)] text-[14px] flex items-start gap-2.5">
                 <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" strokeWidth={2} />
@@ -985,11 +994,11 @@ export default function DocsWorkspace({
                                             onClick={() => runMethodAI(selectedClass, m, mi, 'explain')}
                                           >
                                             {explainLoading ? (
-                                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                              <QueuedThinkingOrb size={20} label="Explaining method" />
                                             ) : (
                                               <Sparkles className="w-3.5 h-3.5" />
                                             )}
-                                            <span>Explain with AI</span>
+                                            <span>{explainLoading ? 'Analyzing...' : 'Explain with AI'}</span>
                                           </Button>
                                           <Button
                                             size="sm"
@@ -998,18 +1007,18 @@ export default function DocsWorkspace({
                                             onClick={() => runMethodAI(selectedClass, m, mi, 'generate_test')}
                                           >
                                             {testGenLoading ? (
-                                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                              <QueuedThinkingOrb size={20} label="Generating JUnit test" />
                                             ) : (
                                               <FlaskConical className="w-3.5 h-3.5 text-[var(--accent)]" />
                                             )}
-                                            <span>Generate JUnit 5 Test</span>
+                                            <span>{testGenLoading ? 'Generating...' : 'Generate JUnit 5 Test'}</span>
                                           </Button>
                                         </div>
                                       </div>
 
                                       {isSnipLoading ? (
-                                        <div className="flex items-center gap-2 text-[13.5px] text-[var(--text-muted)] py-3">
-                                          <Loader2 className="w-4 h-4 animate-spin text-[var(--accent)]" />
+                                        <div className="flex items-center gap-2.5 text-[13.5px] text-[var(--text-muted)] py-3">
+                                          <QueuedThinkingOrb size={20} label="Loading method source" />
                                           <span>Loading method source...</span>
                                         </div>
                                       ) : snippet?.error ? (
@@ -1311,8 +1320,9 @@ export default function DocsWorkspace({
                           No verified runtime bugs recorded for {repoDisplay}
                         </div>
                         <p className="text-[14px] text-[var(--text-secondary)] leading-[1.55]">
-                          Findings are only promoted here when proven by failing JUnit 5 tests or confirmed by Gemini
-                          semantic analysis.
+                          {report?.mode === 'ai'
+                            ? `Gemini inspected ${repoDisplay} (${report?.llm_model || 'AI Mode'}) and confirmed no runtime bugs.`
+                            : 'Findings appear here when proven by failing JUnit 5 tests or confirmed during an AI-mode investigation.'}
                         </p>
                       </div>
                       {!hasGemini && (
@@ -1535,11 +1545,11 @@ export default function DocsWorkspace({
                       )}
                       <Button variant="accent" size="sm" onClick={handleRunPrReview} disabled={prReviewLoading}>
                         {prReviewLoading ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <QueuedThinkingOrb size={20} label="Running risk review" />
                         ) : (
                           <ShieldAlert className="w-4 h-4" strokeWidth={1.75} />
                         )}
-                        <span>Run AI Risk Review</span>
+                        <span>{prReviewLoading ? 'Reviewing PR...' : 'Run AI Risk Review'}</span>
                       </Button>
                     </div>
                   }
@@ -1771,7 +1781,7 @@ export default function DocsWorkspace({
                             >
                               {prSubmitting ? (
                                 <>
-                                  <Loader2 className="w-4 h-4 animate-spin" />
+                                  <QueuedThinkingOrb size={20} label="Creating pull request" />
                                   <span>Creating PR...</span>
                                 </>
                               ) : (
@@ -1854,19 +1864,25 @@ export default function DocsWorkspace({
               </div>
             )}
 
-            {/* 7. INTERACTIVE COLLAPSIBLE FILE TREE */}
             {activeSection === 'file_tree' && (
-              <div key="file_tree" className="panel-enter space-y-5">
-                <PageHeader
-                  title="Repository Files"
-                  repoName={repoDisplay}
-                  meta={`${fileTree.length} indexed files · click any file to view its code`}
-                />
+              <div key="file_tree" className="panel-enter flex-1 min-h-0 flex flex-col">
+                <div className="flex flex-wrap items-baseline justify-between gap-3 pb-3 mb-3 border-b border-[var(--border-hairline)] flex-shrink-0">
+                  <div className="flex flex-wrap items-baseline gap-3">
+                    <h1 className="text-[24px] leading-tight tracking-[-0.025em] font-bold text-[var(--text-primary)]">
+                      Repository Files
+                    </h1>
+                    <span className="text-[14px] font-mono font-semibold text-[var(--accent-ink)]">{repoDisplay}</span>
+                  </div>
+                  <span className="text-[13px] text-[var(--text-muted)]">
+                    {fileTree.length} indexed files · click any file to view its code
+                  </span>
+                </div>
 
                 <Suspense
                   fallback={
-                    <Card className="h-[680px] flex items-center justify-center font-mono text-[13.5px] text-[var(--text-muted)]">
-                      Loading file explorer...
+                    <Card className="flex-1 min-h-0 flex items-center justify-center gap-3 font-mono text-[13.5px] text-[var(--text-muted)]">
+                      <QueuedThinkingOrb size={32} label="Loading file explorer" />
+                      <span>Loading file explorer...</span>
                     </Card>
                   }
                 >

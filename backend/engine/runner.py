@@ -374,7 +374,7 @@ def _run_javac_junit5(
 ) -> TestRunResult:
     """
     Standalone Java compilation + JUnit 5 execution using javac and junit-platform-console-standalone.
-    shortcut: handles standard-library and JUnit 5 projects without external Maven artifacts; repos with third-party deps require mvn/mvnw or Docker.
+    Handles standard-library and JUnit 5 projects without external Maven artifacts.
     """
     javac_exe = shutil.which("javac")
     java_exe = shutil.which("java")

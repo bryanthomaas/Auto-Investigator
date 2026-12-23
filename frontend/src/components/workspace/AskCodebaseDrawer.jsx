@@ -1,11 +1,20 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import axios from 'axios';
-import { X, Sparkles, Send, Loader2, ArrowUpRight } from 'lucide-react';
+import { X, Sparkles, Send, ArrowUpRight } from 'lucide-react';
 import MarkdownViewer from './MarkdownViewer';
+import QueuedThinkingOrb from '../common/QueuedThinkingOrb';
 import useDialogFocus from '../../hooks/useDialogFocus';
 import { useToast } from '../../context/ToastContext';
 import { Button, Badge } from '../ui/primitives';
+
+const ASK_STAGES = [
+  'Ranking relevant indexed Java classes...',
+  'Reading top matching source excerpts...',
+  'Cross-checking dependencies & test results...',
+  'Drafting grounded answer with file citations...',
+  'Still working — finalizing detailed answer...',
+];
 
 export default function AskCodebaseDrawer({
   isOpen,
@@ -23,12 +32,33 @@ export default function AskCodebaseDrawer({
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [waitSec, setWaitSec] = useState(0);
+  const [askRunId, setAskRunId] = useState(0);
   const scrollRef = useRef(null);
   const panelRef = useRef(null);
+  const abortRef = useRef(null);
 
   useDialogFocus(isOpen && rendered, panelRef);
 
-  // Smooth Emil Kowalski drawer enter/exit transitions (transform 380ms --ease-drawer)
+  useEffect(() => {
+    if (!loading) {
+      setWaitSec(0);
+      return;
+    }
+    const start = Date.now();
+    const t = setInterval(() => {
+      setWaitSec(Math.floor((Date.now() - start) / 1000));
+    }, 1000);
+    return () => clearInterval(t);
+  }, [loading]);
+
+  useEffect(() => {
+    return () => {
+      if (abortRef.current) abortRef.current.abort();
+    };
+  }, []);
+
+  // Drawer enter/exit transition state
   useEffect(() => {
     if (isOpen) {
       setRendered(true);
@@ -73,14 +103,21 @@ export default function AskCodebaseDrawer({
     const nextHistory = [...messages, { role: 'user', content: q }];
     setMessages(nextHistory);
     setInput('');
+    setAskRunId((n) => n + 1);
     setLoading(true);
+    const controller = new AbortController();
+    abortRef.current = controller;
 
     try {
-      const res = await axios.post(`/api/job/${jobId}/ask`, {
-        question: q,
-        history: messages.slice(-6).map((m) => ({ role: m.role, content: m.content })),
-        api_key: apiKey || null,
-      });
+      const res = await axios.post(
+        `/api/job/${jobId}/ask`,
+        {
+          question: q,
+          history: messages.slice(-6).map((m) => ({ role: m.role, content: m.content })),
+          api_key: apiKey || null,
+        },
+        { signal: controller.signal }
+      );
       setMessages((prev) => [
         ...prev,
         {
@@ -91,10 +128,13 @@ export default function AskCodebaseDrawer({
         },
       ]);
     } catch (err) {
-      const status = err.response?.status;
-      const detail = err.response?.data?.detail || 'Gemini request failed.';
       setMessages((prev) => prev.slice(0, -1));
       setInput(q);
+      if (axios.isCancel(err) || err.code === 'ERR_CANCELED') {
+        return;
+      }
+      const status = err.response?.status;
+      const detail = err.response?.data?.detail || 'Gemini request failed.';
       showToast({
         title: status === 400 ? 'Gemini API key required' : 'Ask AI unavailable',
         message: detail,
@@ -103,9 +143,17 @@ export default function AskCodebaseDrawer({
         onAction: status === 400 && onOpenKeys ? onOpenKeys : undefined,
       });
     } finally {
+      if (abortRef.current === controller) abortRef.current = null;
       setLoading(false);
     }
   };
+
+  const cancelRequest = () => {
+    if (abortRef.current) abortRef.current.abort();
+  };
+
+  const activeStageLabel =
+    ASK_STAGES[Math.min(ASK_STAGES.length - 1, Math.floor(waitSec / 4))];
 
   return createPortal(
     <div
@@ -228,9 +276,26 @@ export default function AskCodebaseDrawer({
           )}
 
           {loading && (
-            <div className="flex items-center gap-2.5 text-[14px] text-[var(--accent-ink)] font-medium p-3 rounded-[10px] bg-[var(--accent-soft)] border border-[var(--accent-border)]">
-              <Loader2 className="w-4 h-4 animate-spin" />
-              <span>Reading indexed sources and synthesizing answer...</span>
+            <div className="step-reveal p-4 rounded-[12px] bg-[var(--accent-soft)] border border-[var(--accent-border)] space-y-2.5">
+              <div className="flex items-center gap-3">
+                <QueuedThinkingOrb size={32} instanceKey={askRunId} label="Synthesizing answer" />
+                <div className="flex-1 min-w-0">
+                  <div className="text-[14px] font-semibold text-[var(--accent-ink)] truncate">
+                    {activeStageLabel}
+                  </div>
+                  <div className="text-[12.5px] font-mono text-[var(--text-muted)] tabular">
+                    Active in background · {Math.floor(waitSec / 60)}:{String(waitSec % 60).padStart(2, '0')} elapsed
+                  </div>
+                </div>
+                <Button type="button" size="sm" variant="ghost" onClick={cancelRequest}>
+                  Cancel
+                </Button>
+              </div>
+              {waitSec >= 12 && (
+                <div className="text-[12.5px] text-[var(--text-secondary)] pt-1 border-t border-[var(--accent-border)]">
+                  Gemini is still responding (auto-failover activates if the primary model is busy).
+                </div>
+              )}
             </div>
           )}
         </div>

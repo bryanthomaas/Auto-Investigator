@@ -7,8 +7,8 @@ ROOT_DIR = BASE_DIR.parent
 
 class Settings(BaseSettings):
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-3.8-flash"
-    gemini_fallback_model: str = "gemini-3.5-flash-lite"
+    gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_fallback_model: str = "gemini-2.5-flash"
     github_token: str = ""
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     max_repo_lines: int = 150_000
     clone_timeout_sec: int = 60
     cmd_timeout_sec: int = 120
-    max_agent_steps: int = 14
+    max_agent_steps: int = 10
     allow_untrusted_wrappers: bool = False
     max_concurrent_jobs: int = 2
     max_cached_repos: int = 12

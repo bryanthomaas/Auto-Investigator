@@ -1,4 +1,4 @@
-/* Light Editorial Paper + Dark HDR Display-P3 Design Tokens */
+/* Light and Dark Theme Design Tokens */
 
 :root,
 [data-theme='light'] {
@@ -62,7 +62,7 @@
   --radius-card: 12px;
   --radius-panel: 16px;
 
-  /* Emil Kowalski Motion Tokens (/animate) */
+  /* Motion Tokens */
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
@@ -72,7 +72,7 @@
   --dur-enter: 240ms;
 }
 
-/* True-Black OLED Dark Mode */
+/* Dark Theme */
 [data-theme='dark'] {
   color-scheme: dark;
 

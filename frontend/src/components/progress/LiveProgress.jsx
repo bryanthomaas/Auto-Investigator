@@ -1,9 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ThinkingOrb } from 'thinking-orbs';
-import { Check, AlertCircle, Sun, Moon, Sparkles } from 'lucide-react';
+import { Check, AlertCircle, Sun, Moon, Sparkles, Activity } from 'lucide-react';
 import AutoDocLogo from '../common/AutoDocLogo';
+import QueuedThinkingOrb from '../common/QueuedThinkingOrb';
 import { useTheme } from '../../context/ThemeContext';
 import { Button, Card, Badge } from '../ui/primitives';
+
+function formatElapsed(sec) {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
 
 const STAGE_LABELS = {
   QUEUED: 'Connecting to repository',
@@ -44,10 +50,13 @@ export default function LiveProgress({
 
   const [visibleSteps, setVisibleSteps] = useState([]);
   const [displayedMessage, setDisplayedMessage] = useState(message || 'Preparing repository');
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [sinceLastEventSec, setSinceLastEventSec] = useState(0);
   const seenKeysRef = useRef(new Set());
   const pendingQueueRef = useRef([]);
   const logScrollRef = useRef(null);
   const readyRef = useRef(readyToOpen);
+  const lastActivityTsRef = useRef(Date.now());
   const reducedMotion =
     typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
@@ -56,18 +65,34 @@ export default function LiveProgress({
   }, [readyToOpen]);
 
   useEffect(() => {
+    if (status === 'FAILED' || status === 'COMPLETED') return;
+    const startTs = Date.now();
+    const id = setInterval(() => {
+      const now = Date.now();
+      setElapsedSec(Math.floor((now - startTs) / 1000));
+      setSinceLastEventSec(Math.floor((now - lastActivityTsRef.current) / 1000));
+    }, 1000);
+    return () => clearInterval(id);
+  }, [status]);
+
+  useEffect(() => {
     targetRef.current = Math.max(targetRef.current, progress || 0);
+    lastActivityTsRef.current = Date.now();
+    setSinceLastEventSec(0);
   }, [progress]);
 
-  // Smoothly auto-scroll activity feed downward as new events arrive
   useEffect(() => {
     const el = logScrollRef.current;
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: reducedMotion ? 'auto' : 'smooth' });
   }, [visibleSteps.length, reducedMotion]);
 
   useEffect(() => {
-    if (message && !seenKeysRef.current.has(`msg:${message}`)) {
+    // Skip bracketed tool echoes (`[search_code] ...`) since toolTrace renders the full step entry
+    if (!message || message.startsWith('[')) return;
+    if (!seenKeysRef.current.has(`msg:${message}`)) {
       seenKeysRef.current.add(`msg:${message}`);
+      lastActivityTsRef.current = Date.now();
+      setSinceLastEventSec(0);
       pendingQueueRef.current.push({
         id: `msg-${seenKeysRef.current.size}`,
         kind: 'stage',
@@ -82,6 +107,8 @@ export default function LiveProgress({
       const key = `tool:${ev.step}`;
       if (!seenKeysRef.current.has(key)) {
         seenKeysRef.current.add(key);
+        lastActivityTsRef.current = Date.now();
+        setSinceLastEventSec(0);
         pendingQueueRef.current.push({
           id: key,
           kind: 'tool',
@@ -107,7 +134,7 @@ export default function LiveProgress({
     return () => clearInterval(timer);
   }, []);
 
-  // Adaptive smooth percentage glide (zero flashbang exit — clean handoff on solid canvas)
+  // Smooth progress glide into workspace handoff
   useEffect(() => {
     if (status === 'FAILED') return;
     let rafId = 0;
@@ -120,14 +147,16 @@ export default function LiveProgress({
 
       const cur = displayRef.current;
       const rawTarget = readyToOpen ? 100 : targetRef.current;
-      const softCeiling = readyToOpen ? 100 : Math.min(93, rawTarget + 10);
+      const softCeiling = readyToOpen ? 100 : Math.min(94, Math.max(rawTarget + 10, 92));
 
       let next = cur;
       if (cur < rawTarget) {
         const rate = readyToOpen ? 75 : 30;
         next = Math.min(rawTarget, cur + dt * rate);
       } else if (!readyToOpen && cur < softCeiling) {
-        next = Math.min(softCeiling, cur + dt * 2.0);
+        // Gentle asymptotic glide while waiting on remote model responses so progress never looks dead
+        const slowRate = cur >= 80 ? 0.45 : 1.8;
+        next = Math.min(softCeiling, cur + dt * slowRate);
       }
 
       displayRef.current = next;
@@ -209,18 +238,14 @@ export default function LiveProgress({
             </div>
           ) : (
             <div className="space-y-8">
-              {/* Prominent Oversized Single-Style ThinkingOrb Hero */}
               <div className="flex flex-col sm:flex-row items-center gap-7">
                 <div className="w-44 h-44 rounded-[24px] bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center flex-shrink-0 overflow-hidden">
-                  <div className="scale-[2.15] flex items-center justify-center">
-                    <ThinkingOrb
-                      state="weaving"
-                      size={64}
-                      theme={isDark ? 'dark' : 'light'}
-                      speed={reducedMotion ? 0 : status === 'COMPLETED' ? 0.8 : 1.1}
-                      aria-label={`${stageTitle} (${displayProgress}%)`}
-                    />
-                  </div>
+                  <QueuedThinkingOrb
+                    size={64}
+                    scale={2.15}
+                    speed={status === 'COMPLETED' ? 0.8 : 1.1}
+                    label={`${stageTitle} (${displayProgress}%)`}
+                  />
                 </div>
 
                 <div className="flex-1 text-center sm:text-left min-w-0 space-y-2">
@@ -228,15 +253,22 @@ export default function LiveProgress({
                     <h1 className="text-[26px] sm:text-[28px] leading-[1.15] tracking-[-0.025em] font-semibold text-[var(--text-primary)]">
                       {stageTitle}
                     </h1>
-                    <span className="text-[36px] leading-none font-mono font-semibold text-[var(--accent)] tabular">
-                      {displayProgress}%
+                    <div className="flex items-baseline gap-2.5">
+                      <span className="text-[36px] leading-none font-mono font-semibold text-[var(--accent)] tabular">
+                        {displayProgress}%
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center sm:justify-between gap-2">
+                    {shortRepo && (
+                      <div className="text-[14.5px] font-mono font-medium text-[var(--accent-ink)] truncate">
+                        {shortRepo}
+                      </div>
+                    )}
+                    <span className="text-[12.5px] font-mono text-[var(--text-muted)] tabular">
+                      {formatElapsed(elapsedSec)} elapsed
                     </span>
                   </div>
-                  {shortRepo && (
-                    <div className="text-[14.5px] font-mono font-medium text-[var(--accent-ink)] truncate">
-                      {shortRepo}
-                    </div>
-                  )}
                   <p
                     key={displayedMessage}
                     className="step-reveal text-[15px] text-[var(--text-secondary)] truncate pt-1"
@@ -245,6 +277,21 @@ export default function LiveProgress({
                   </p>
                 </div>
               </div>
+
+              {sinceLastEventSec >= 8 && !readyToOpen && (
+                <div className="step-reveal px-4 py-3 rounded-[10px] bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center gap-3 text-[13.5px] text-[var(--text-secondary)]">
+                  <Activity className="w-4 h-4 text-[var(--accent)] flex-shrink-0" strokeWidth={2} />
+                  <span className="flex-1">
+                    <strong className="text-[var(--accent-ink)] font-semibold">Still running in background</strong> —{' '}
+                    {hasGemini
+                      ? 'waiting on Gemini to synthesize findings across the inspected files.'
+                      : 'finishing repository scan and JUnit verification.'}
+                  </span>
+                  <span className="font-mono text-[12px] text-[var(--accent-ink)] tabular flex-shrink-0">
+                    {sinceLastEventSec}s
+                  </span>
+                </div>
+              )}
 
               {/* Bold Blue Progress Bar (GPU-composited scaleX, zero layout thrash) */}
               <div className="h-2 w-full bg-[var(--bg-subtle)] rounded-full overflow-hidden">

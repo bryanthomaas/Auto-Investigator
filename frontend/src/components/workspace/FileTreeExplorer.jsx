@@ -8,9 +8,9 @@ import {
   FileCode2,
   Folder,
   FolderOpen,
-  Loader2,
   Search,
 } from 'lucide-react';
+import QueuedThinkingOrb from '../common/QueuedThinkingOrb';
 import { Button, Card } from '../ui/primitives';
 
 function buildNestedTree(paths) {
@@ -205,26 +205,25 @@ export default function FileTreeExplorer({ jobId, fileTree = [], globalSearch = 
     });
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-      {/* Left: Full-Height Collapsible Folder Tree */}
-      <Card className="lg:col-span-4 xl:col-span-3 min-w-0 flex flex-col overflow-hidden border-[var(--border-strong)] h-[calc(100vh-176px)] min-h-[680px]">
-        <div className="p-4 bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)] space-y-3">
+    <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+      <Card className="lg:col-span-4 xl:col-span-3 min-w-0 min-h-0 h-full flex flex-col overflow-hidden border-[var(--border-strong)]">
+        <div className="p-3.5 bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)] space-y-2.5 flex-shrink-0">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[15.5px] font-semibold text-[var(--text-primary)]">
+            <span className="text-[15px] font-semibold text-[var(--text-primary)]">
               Explorer ({filteredPaths.length})
             </span>
-            <div className="flex items-center gap-1.5 text-[13px]">
+            <div className="flex items-center gap-1.5 text-[12.5px]">
               <button
                 type="button"
                 onClick={expandAll}
-                className="px-2.5 py-1 rounded-[6px] text-[var(--accent-ink)] hover:bg-[var(--accent-soft)] font-medium"
+                className="px-2 py-0.5 rounded-[6px] text-[var(--accent-ink)] hover:bg-[var(--accent-soft)] font-medium"
               >
                 Expand
               </button>
               <button
                 type="button"
                 onClick={collapseAll}
-                className="px-2.5 py-1 rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-surface)] font-medium"
+                className="px-2 py-0.5 rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-surface)] font-medium"
               >
                 Collapse
               </button>
@@ -242,31 +241,30 @@ export default function FileTreeExplorer({ jobId, fileTree = [], globalSearch = 
               value={localFilter}
               onChange={(e) => setLocalFilter(e.target.value)}
               placeholder="Filter files or folders"
-              className="w-full h-10 pl-9 pr-3 text-[14px] bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-[8px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)]"
+              className="w-full h-9 pl-9 pr-3 text-[13.5px] bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-[8px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)]"
             />
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-2.5 space-y-0.5">
+        <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-0.5">
           {treeNodes.length > 0 ? (
             renderNodes(treeNodes)
           ) : (
-            <div className="p-6 text-center text-[14.5px] text-[var(--text-muted)]">
+            <div className="p-6 text-center text-[14px] text-[var(--text-muted)]">
               No files match that filter.
             </div>
           )}
         </div>
       </Card>
 
-      {/* Right: Spacious Full-Screen Line-Numbered JetBrains Mono File Viewer */}
-      <Card className="lg:col-span-8 xl:col-span-9 min-w-0 flex flex-col overflow-hidden border-[var(--border-strong)] h-[calc(100vh-176px)] min-h-[680px]">
-        <div className="px-5 py-3.5 bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2">
-          <div className="font-mono text-[15px] font-semibold text-[var(--text-primary)] truncate">
+      <Card className="lg:col-span-8 xl:col-span-9 min-w-0 min-h-0 h-full flex flex-col overflow-hidden border-[var(--border-strong)]">
+        <div className="px-4 py-3 bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2 flex-shrink-0">
+          <div className="font-mono text-[14.5px] font-semibold text-[var(--text-primary)] truncate">
             {selectedPath || 'Select a file from the tree'}
           </div>
           {activeFile?.code && (
             <div className="flex items-center gap-3">
-              <span className="text-[13px] font-mono text-[var(--text-muted)] tabular">
+              <span className="text-[12.5px] font-mono text-[var(--text-muted)] tabular">
                 {activeFile.total_lines} lines{activeFile.truncated ? ' (showing first 1500)' : ''}
               </span>
               <Button
@@ -285,10 +283,10 @@ export default function FileTreeExplorer({ jobId, fileTree = [], globalSearch = 
           )}
         </div>
 
-        <div className="flex-1 overflow-auto bg-[var(--bg-surface)] p-4 font-mono text-[14.5px] leading-[1.72]">
+        <div className="flex-1 min-h-0 overflow-auto bg-[var(--bg-surface)] p-4 font-mono text-[14px] leading-[1.68]">
           {isFetching ? (
-            <div className="h-full flex items-center justify-center gap-2.5 text-[15px] text-[var(--text-muted)]">
-              <Loader2 className="w-5 h-5 animate-spin text-[var(--accent)]" />
+            <div className="h-full flex items-center justify-center gap-3 text-[14.5px] text-[var(--text-muted)]">
+              <QueuedThinkingOrb size={32} label="Loading file" />
               <span>Loading file...</span>
             </div>
           ) : activeFile?.error ? (

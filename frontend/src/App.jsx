@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useState, useEffect, useRef, useCallback } from 'react';
 import axios from 'axios';
 import LandingPage from './components/landing/LandingPage';
+import QueuedThinkingOrb from './components/common/QueuedThinkingOrb';
 import { useToast } from './context/ToastContext';
 
 const LiveProgress = lazy(() => import('./components/progress/LiveProgress'));
@@ -8,8 +9,9 @@ const DocsWorkspace = lazy(() => import('./components/workspace/DocsWorkspace'))
 const ApiKeysModal = lazy(() => import('./components/common/ApiKeysModal'));
 
 const ViewFallback = () => (
-  <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-muted)] flex items-center justify-center font-mono text-[13.5px]">
-    Loading workspace...
+  <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-muted)] flex flex-col items-center justify-center gap-3 font-mono text-[13.5px]">
+    <QueuedThinkingOrb size={32} label="Loading workspace" />
+    <span>Loading workspace...</span>
   </div>
 );
 

@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import axios from 'axios';
-import { KeyRound, Loader2, Lock, Sparkles, Trash2, X, Check } from 'lucide-react';
+import { KeyRound, Lock, Sparkles, Trash2, X, Check } from 'lucide-react';
+import QueuedThinkingOrb from './QueuedThinkingOrb';
 import useDialogFocus from '../../hooks/useDialogFocus';
 import { useToast } from '../../context/ToastContext';
 import { Button, Badge } from '../ui/primitives';
@@ -217,7 +218,11 @@ export default function ApiKeysModal({
                     autoComplete="new-password"
                   />
                   <Button type="submit" variant="primary" size="md" disabled={validatingGemini || !draftGemini.trim()}>
-                    {validatingGemini ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                    {validatingGemini ? (
+                      <QueuedThinkingOrb size={20} label="Verifying key" />
+                    ) : (
+                      <Check className="w-4 h-4" />
+                    )}
                     <span>{validatingGemini ? 'Checking' : 'Lock'}</span>
                   </Button>
                 </form>

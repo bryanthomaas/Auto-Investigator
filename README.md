@@ -29,7 +29,7 @@ flowchart LR
 
 ## Sandboxed Agent Toolset (`backend/engine/agent.py`)
 
-When configured with a Gemini API key (`gemini-3.8-flash` with automatic fallback to `gemini-3.5-flash-lite`), the orchestrator drives a multi-turn Gemini Interactions tool-calling loop with 7 path-traversal-guarded tools:
+When configured with a Gemini API key (`gemini-3.5-flash-lite` with automatic model failover and overload cooldown), the orchestrator drives a multi-turn Gemini Interactions tool-calling loop with 7 path-traversal-guarded tools:
 
 1. `list_java_classes` — returns indexed Java classes, methods, dependencies, and build tool metadata.
 2. `read_file` — reads numbered source lines strictly inside the cloned repository.
@@ -57,7 +57,7 @@ uvicorn main:app --reload --port 8000
 Optional `.env` (in repo root or `backend/`):
 ```env
 GEMINI_API_KEY=your_gemini_api_key
-GEMINI_MODEL=gemini-3.8-flash
+GEMINI_MODEL=gemini-3.5-flash-lite
 GITHUB_TOKEN=ghp_optional_token_for_pr_creation
 ```
 

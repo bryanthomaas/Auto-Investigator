@@ -61,7 +61,7 @@
     box-shadow: var(--shadow-float);
   }
 
-  /* Subtle dark-safe entrance: starts at 0.92 opacity so it NEVER flashbangs over dark canvas */
+  /* Subtle entrance transition */
   .panel-enter {
     animation: panel-rise 180ms var(--ease-out) backwards;
   }
@@ -116,7 +116,7 @@
     }
   }
 
-  /* Emil Kowalski Drawer Recipe (CSS transition, interruptible) */
+  /* Drawer transitions */
   .drawer-backdrop {
     opacity: 0;
     transition: opacity 240ms var(--ease-out);
@@ -135,7 +135,7 @@
     transform: translateX(0);
   }
 
-  /* Emil Kowalski Toast Recipe (CSS transitions only — no keyframes) */
+  /* Toast transitions */
   .toast-item {
     opacity: 0;
     transform: translateY(100%) scale(0.97);

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import mermaid from 'mermaid';
 import { Copy, Check, ZoomIn, ZoomOut, RotateCcw, Maximize2, Minimize2 } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
+import QueuedThinkingOrb from '../common/QueuedThinkingOrb';
 import useDialogFocus from '../../hooks/useDialogFocus';
 import { Button, Card } from '../ui/primitives';
 
@@ -71,7 +72,7 @@ const MermaidViewer = React.memo(function MermaidViewer({
     };
   }, [fullscreen]);
 
-  // Re-render SVG cleanly whenever chart or Light/OLED Dark theme changes
+  // Re-render SVG whenever chart or theme changes
   useEffect(() => {
     mermaid.initialize({
       startOnLoad: false,
@@ -427,7 +428,10 @@ const MermaidViewer = React.memo(function MermaidViewer({
             }`}
           />
         ) : (
-          <div className="text-[14px] font-mono text-[var(--text-muted)]">Rendering diagram...</div>
+          <div className="flex items-center gap-3 text-[14px] font-mono text-[var(--text-muted)]">
+            <QueuedThinkingOrb size={32} label="Rendering diagram" />
+            <span>Rendering diagram...</span>
+          </div>
         )}
       </div>
     </Card>

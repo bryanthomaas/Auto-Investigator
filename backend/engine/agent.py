@@ -183,33 +183,43 @@ def _extract_safe_error_detail(exc: Exception, secret_key: str = "") -> str:
     return raw.strip()[:220]
 
 
+_MODEL_COOLDOWN_SEC = 300.0
+_MODEL_COOLDOWN_UNTIL: Dict[str, float] = {}
+
+
+def _mark_model_overloaded(model: str) -> None:
+    _MODEL_COOLDOWN_UNTIL[model] = time.monotonic() + _MODEL_COOLDOWN_SEC
+
+
 def _build_model_chain(primary: Optional[str] = None) -> List[str]:
-    """Ordered model failover chain so 503 demand spikes fail over quickly."""
+    """Ordered model failover chain that deprioritizes recently overloaded (503/timeout) models."""
     candidates = [
         primary or settings.gemini_model,
         settings.gemini_fallback_model,
         "gemini-flash-latest",
-        "gemini-2.5-flash",
+        "gemini-3.8-flash",
     ]
     seen: set[str] = set()
-    chain: List[str] = []
+    healthy: List[str] = []
+    cooling: List[str] = []
+    now = time.monotonic()
     for m in candidates:
         clean = (m or "").strip()
-        if clean and clean not in seen:
-            seen.add(clean)
-            chain.append(clean)
-    return chain
+        if not clean or clean in seen:
+            continue
+        seen.add(clean)
+        if _MODEL_COOLDOWN_UNTIL.get(clean, 0.0) > now:
+            cooling.append(clean)
+        else:
+            healthy.append(clean)
+    return healthy + cooling
 
 
 def _new_gemini_client(api_key: str, *, fast_fail: bool = False) -> genai.Client:
-    """Create a GenAI client with bounded retry/timeout so 503 spikes fail over rapidly."""
     if fast_fail:
         http_opts = {"timeout": 8_000, "retry_options": {"attempts": 1}}
     else:
-        http_opts = {
-            "timeout": 30_000,
-            "retry_options": {"attempts": 2, "initial_delay": 0.5, "max_delay": 2.0},
-        }
+        http_opts = {"timeout": 22_000, "retry_options": {"attempts": 1}}
     return genai.Client(api_key=api_key, http_options=http_opts)
 
 
@@ -573,25 +583,36 @@ def _run_gemini_loop(
     api_key: str,
     max_steps: int,
     client_override: Any = None,
+    baseline_missing_deps: bool = False,
 ) -> Tuple[Optional[Dict[str, Any]], str, Optional[str]]:
-    """
-    Executes the multi-turn Gemini Interactions tool-calling loop.
-    Returns (parsed_json_or_none, model_used, warning_or_none).
-    """
     client = client_override or _new_gemini_client(api_key)
     models_to_try = _build_model_chain()
 
+    top_classes = [
+        f"{c.name} ({c.file_path}, {len(c.methods)}m)"
+        for c in toolbox.java_index.classes[:25]
+        if not c.is_test
+    ]
     hints_summary = (
         json.dumps([b.model_dump() for b in static_bugs[:10]], indent=2)
         if static_bugs
-        else "None detected by heuristic pre-scan; inspect classes directly."
+        else "None detected by static pre-scan."
+    )
+    env_guidance = (
+        "NOTE: Local Maven/Gradle dependencies are unavailable in this environment (baseline compile failed with missing external packages). "
+        "Do NOT call `run_tests` or `list_java_classes` again. Inspect the static hints or key files with 1-3 `read_file` calls, "
+        "dismiss any false positives (return `\"bugs\": []` if none are real defects), and output the final JSON immediately."
+        if baseline_missing_deps
+        else "Top classes are already listed above; skip redundant `list_java_classes` calls and go straight to `read_file`."
     )
     initial_prompt = (
         f"{SYSTEM_INSTRUCTION}\n\n"
-        f"Target repository: {repo_name}\n"
-        f"Static pre-scan hints (verify by reading code and writing tests):\n{hints_summary}\n\n"
-        "Begin by calling `list_java_classes`."
+        f"Target repository: {repo_name} ({toolbox.java_index.build_tool}, {len(toolbox.java_index.classes)} classes)\n"
+        f"Key classes: {', '.join(top_classes) or 'None'}\n"
+        f"Static pre-scan hints (verify by reading surrounding lines; exclude false positives from `bugs`):\n{hints_summary}\n\n"
+        f"{env_guidance}"
     )
+    step_budget = min(max_steps, 6) if baseline_missing_deps else max_steps
 
     last_error = None
     for model in models_to_try:
@@ -602,7 +623,7 @@ def _run_gemini_loop(
                 tools=TOOL_DECLARATIONS,
             )
             last_fn_calls: List[Any] = []
-            for _ in range(max_steps):
+            for _ in range(step_budget):
                 fn_calls, text = _extract_interaction_output(interaction)
                 last_fn_calls = fn_calls
                 if not fn_calls:
@@ -678,8 +699,10 @@ def _run_gemini_loop(
             return None, model, "Reached max agent steps before JSON synthesis."
         except Exception as exc:
             last_error = str(exc)
-            if _should_try_fallback_model(exc) and model != models_to_try[-1]:
-                continue
+            if _should_try_fallback_model(exc):
+                _mark_model_overloaded(model)
+                if model != models_to_try[-1]:
+                    continue
             return None, model, f"Gemini API error ({model}): {last_error[:220]}"
 
     return None, models_to_try[-1], f"Gemini unavailable: {last_error}"
@@ -971,6 +994,12 @@ def run_investigation_agent(
     model_used: Optional[str] = None
     llm_warning: Optional[str] = None
 
+    baseline_missing_deps = bool(
+        toolbox.test_runs
+        and not toolbox.test_runs[0].compiled
+        and toolbox.test_runs[0].missing_dependencies
+    )
+
     if use_ai:
         ai_result, model_used, llm_warning = _run_gemini_loop(
             toolbox=toolbox,
@@ -979,14 +1008,8 @@ def run_investigation_agent(
             api_key=effective_key,
             max_steps=max_steps or settings.max_agent_steps,
             client_override=gemini_client_override,
+            baseline_missing_deps=baseline_missing_deps,
         )
-
-    # Deterministic fallback when no Gemini key is provided OR if Gemini errored before generating tests/fixes
-    baseline_missing_deps = bool(
-        toolbox.test_runs
-        and not toolbox.test_runs[0].compiled
-        and toolbox.test_runs[0].missing_dependencies
-    )
 
     if not ai_result and java_index.build_tool != "non-java":
         if not toolbox.generated_tests and not baseline_missing_deps:
@@ -1128,10 +1151,10 @@ def run_investigation_agent(
             architecture=str(ai_result.get("architecture", "")),
             mermaid_diagram=java_index.mermaid_diagram,
             java_index=java_index,
-            bugs=ai_bugs or static_bugs,
+            bugs=ai_bugs,
             generated_tests=list(toolbox.generated_tests.values()),
             test_runs=toolbox.test_runs,
-            failure_analysis=str(ai_result.get("failure_analysis", "")) or _format_failure_analysis(toolbox.test_runs, ai_bugs or static_bugs),
+            failure_analysis=str(ai_result.get("failure_analysis", "")) or _format_failure_analysis(toolbox.test_runs, ai_bugs),
             proposed_changes=proposed_list,
             git_diff=git_diff,
             tool_trace=toolbox.tool_trace,
@@ -1217,8 +1240,10 @@ def _call_gemini_text(
             raise RuntimeError("Gemini returned an empty response.")
         except Exception as exc:
             last_err = str(exc)
-            if _should_try_fallback_model(exc) and model != models_to_try[-1]:
-                continue
+            if _should_try_fallback_model(exc):
+                _mark_model_overloaded(model)
+                if model != models_to_try[-1]:
+                    continue
             raise RuntimeError(f"Gemini request failed ({model}): {last_err[:220]}") from exc
 
     raise RuntimeError(f"Gemini unavailable: {last_err[:220]}")
@@ -1256,18 +1281,18 @@ def ask_codebase_question(
         scored.append((score, cls.name, cls.file_path))
 
     scored.sort(key=lambda item: (-item[0], item[1]))
-    selected_paths = [fp for _, _, fp in scored[:5] if fp in sources]
+    selected_paths = [fp for _, _, fp in scored[:4] if fp in sources]
     if not selected_paths:
-        selected_paths = list(sources.keys())[:4]
+        selected_paths = list(sources.keys())[:3]
 
     excerpts = []
     citations = []
-    budget = 14_000
+    budget = 8_000
     for fp in selected_paths:
         raw = sources.get(fp, "")
         if not raw:
             continue
-        lines = raw.splitlines()[:180]
+        lines = raw.splitlines()[:120]
         numbered = "\n".join(f"{i}: {ln}" for i, ln in enumerate(lines, start=1))
         ext = Path(fp).suffix.lstrip(".").lower()
         fence_lang = {"java": "java", "xml": "xml", "gradle": "groovy", "kts": "kotlin", "md": "markdown", "json": "json", "yml": "yaml", "yaml": "yaml", "py": "python", "js": "javascript", "ts": "typescript"}.get(ext, "")
