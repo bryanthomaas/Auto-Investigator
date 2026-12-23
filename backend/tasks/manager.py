@@ -352,7 +352,7 @@ class JobManager:
                 await self.broadcast_event(
                     job_id,
                     "INVESTIGATING",
-                    f"Indexed {len(java_index.classes)} Java classes in {index_ms}ms — starting investigation...",
+                    f"Indexed {len(java_index.classes)} Java classes in {index_ms}ms. Starting investigation...",
                     40,
                 )
 

@@ -13,7 +13,7 @@ const ASK_STAGES = [
   'Reading top matching source excerpts...',
   'Cross-checking dependencies & test results...',
   'Drafting grounded answer with file citations...',
-  'Still working — finalizing detailed answer...',
+  'Still working, finalizing detailed answer...',
 ];
 
 export default function AskCodebaseDrawer({

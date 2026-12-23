@@ -57,13 +57,13 @@ flowchart LR
 
 In AI Mode, `backend/engine/agent.py` drives a multi-turn Gemini Interactions loop (`gemini-3.5-flash-lite` default with automatic model failover and a 5-minute overload cooldown circuit breaker) over 7 path-traversal-guarded tools:
 
-1. `list_java_classes` — indexed classes, methods, dependency edges, and build metadata
-2. `read_file` — numbered source lines restricted to the cloned workspace
-3. `search_code` — text or regex search across Java and build files
-4. `write_test_file` — creates JUnit 5 `.java` regression tests
-5. `run_tests` — compiles and executes JUnit 5, returning structured pass/fail counts and stack traces
-6. `apply_code_fix` — applies a unique targeted edit and records the diff
-7. `get_git_diff` — captures the unified diff for review and PR creation
+1. `list_java_classes`: indexed classes, methods, dependency edges, and build metadata
+2. `read_file`: numbered source lines restricted to the cloned workspace
+3. `search_code`: text or regex search across Java and build files
+4. `write_test_file`: creates JUnit 5 `.java` regression tests
+5. `run_tests`: compiles and executes JUnit 5, returning structured pass/fail counts and stack traces
+6. `apply_code_fix`: applies a unique targeted edit and records the diff
+7. `get_git_diff`: captures the unified diff for review and PR creation
 
 Every tool invocation streams live to the frontend over Server-Sent Events (`/api/job/{job_id}/events`).
 

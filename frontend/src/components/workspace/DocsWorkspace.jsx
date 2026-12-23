@@ -160,7 +160,7 @@ export default function DocsWorkspace({
   const [guideOpen, setGuideOpen] = useState(false);
   const mainRef = useRef(null);
 
-  // Java Class Inspector state — "All" is the first & default option
+  // Java Class Inspector state ("All" is the first & default option)
   const [classScope, setClassScope] = useState('all'); // 'all' | 'production' | 'test'
   const [classFilter, setClassFilter] = useState('');
   const deferredClassFilter = useDeferredValue(classFilter);
@@ -181,7 +181,7 @@ export default function DocsWorkspace({
   // Expandable External Build Dependencies rows
   const [expandedDeps, setExpandedDeps] = useState({});
 
-  // PR Composer state — "Preview" is the default option
+  // PR Composer state ("Preview" is the default option)
   const [prTab, setPrTab] = useState('preview'); // 'preview' | 'write'
   const [prTitle, setPrTitle] = useState(
     () => prPreview?.title || `fix: resolve bugs in ${report?.repo_name || 'repository'}`
@@ -1118,7 +1118,7 @@ export default function DocsWorkspace({
                         <span>External build dependencies ({extDeps.length})</span>
                       </div>
                       <span className="text-[13px] text-[var(--text-muted)]">
-                        Third-party libraries declared in pom.xml / build.gradle — click any row to view its declaration
+                        Third-party libraries declared in pom.xml / build.gradle. Click any row to view its declaration
                       </span>
                     </div>
 
@@ -1185,7 +1185,7 @@ export default function DocsWorkspace({
                                     }
                                     className="px-5 py-3 text-[var(--text-secondary)] cursor-pointer"
                                   >
-                                    {dep.version || '—'}
+                                    {dep.version || '-'}
                                   </td>
                                   <td
                                     onClick={() =>
@@ -1203,7 +1203,7 @@ export default function DocsWorkspace({
                                   >
                                     {dep.file_path
                                       ? `${dep.file_path}${dep.line_start ? `:${dep.line_start}` : ''}`
-                                      : '—'}
+                                      : '-'}
                                   </td>
                                 </tr>
                                 {isOpen && (
@@ -1472,7 +1472,7 @@ export default function DocsWorkspace({
                                 className="rounded-[8px] bg-[var(--negative-soft)] border border-[var(--negative-border)] px-4 py-3 text-[13.5px] font-mono"
                               >
                                 <summary className="cursor-pointer text-[var(--negative-ink)] font-semibold break-words [overflow-wrap:anywhere]">
-                                  {f.test_class}#{f.test_method} — {f.exception_type}: {f.message}
+                                  {f.test_class}#{f.test_method}: {f.exception_type}: {f.message}
                                 </summary>
                                 {f.stack_trace && (
                                   <pre className="mt-2.5 pt-2.5 border-t border-[var(--negative-border)] text-[12.5px] text-[var(--text-secondary)] overflow-x-auto whitespace-pre-wrap break-words">
@@ -1560,7 +1560,7 @@ export default function DocsWorkspace({
                   }
                 />
 
-                {/* AI PR & Security Risk Audit Result (only renders when review succeeds — never shifts layout on error) */}
+                {/* AI PR & Security Risk Audit Result (only renders when review succeeds, never shifts layout on error) */}
                 {prReview && (
                   <Card className="p-5 border-[var(--accent-border)] bg-[var(--accent-soft)] space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">

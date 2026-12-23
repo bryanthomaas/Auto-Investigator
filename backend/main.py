@@ -16,7 +16,7 @@ from engine.runner import get_toolchain_status
 from tasks.manager import job_manager
 
 app = FastAPI(
-    title="Auto-Investigator — Autonomous Java Repository Agent",
+    title="Auto-Investigator: Autonomous Java Repository Agent",
     description="Independently investigates GitHub repositories, maps Java classes & dependencies, detects bugs, generates & executes JUnit 5 tests, verifies fixes, and creates Pull Requests.",
     version="3.0.0",
 )

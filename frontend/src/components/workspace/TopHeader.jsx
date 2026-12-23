@@ -61,7 +61,7 @@ export default function TopHeader({
   const handleCopyAll = () => {
     if (!report) return;
     const md = [
-      `# Investigation Report — ${report.repo_name}`,
+      `# Investigation Report: ${report.repo_name}`,
       report.overview || '',
       '---',
       report.architecture || '',

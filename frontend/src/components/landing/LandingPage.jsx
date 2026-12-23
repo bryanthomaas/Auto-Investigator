@@ -86,7 +86,7 @@ export default function LandingPage({
   const stageRepoUrl = (url, label) => {
     setError(null);
     setRepoUrl(url);
-    setSelectedPrompt(`Loaded ${label} — click Investigate to start.`);
+    setSelectedPrompt(`Loaded ${label}. Click Investigate to start.`);
     setCtaPulseKey((k) => k + 1);
     inputRef.current?.focus();
   };

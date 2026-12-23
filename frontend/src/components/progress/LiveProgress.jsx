@@ -299,13 +299,13 @@ export default function LiveProgress({
                 <span className="flex-1 min-w-0 truncate">
                   {sinceLastEventSec >= 8 && !readyToOpen ? (
                     <>
-                      <strong className="text-[var(--accent-ink)] font-semibold">Still running in background</strong> —{' '}
+                      <strong className="text-[var(--accent-ink)] font-semibold">Still running in background:</strong>{' '}
                       {hasGemini
                         ? 'waiting on Gemini to synthesize findings across inspected files.'
                         : 'finishing repository scan and JUnit verification.'}
                     </>
                   ) : (
-                    'Live SSE pipeline stream connected — updates appear below as each step finishes.'
+                    'Live SSE pipeline stream connected. Updates appear below as each step finishes.'
                   )}
                 </span>
                 <span className="font-mono text-[12px] text-[var(--accent-ink)] tabular flex-shrink-0">

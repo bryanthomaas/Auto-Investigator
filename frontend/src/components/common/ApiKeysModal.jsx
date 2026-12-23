@@ -142,7 +142,7 @@ export default function ApiKeysModal({
         <div className="p-6 space-y-5">
           <div className="p-3.5 rounded-[10px] bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[13.5px] text-[var(--text-secondary)] leading-[1.55]">
             <strong className="text-[var(--accent-ink)] font-semibold">Privacy lock:</strong> Keys stay in browser
-            session storage (cleared when closed), are verified on save, and lock immediately into asterisks — never
+            session storage (cleared when closed), are verified on save, and lock immediately into asterisks, never
             shown in plain text anywhere in the app.
           </div>
 

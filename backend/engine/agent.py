@@ -899,13 +899,13 @@ def _format_failure_analysis(runs: List[TestRunResult], bugs: List[BugFinding]) 
     for tr in runs:
         status_label = "PASS" if tr.compiled and tr.failed == 0 and tr.errors == 0 else "FAIL"
         lines.append(
-            f"### Stage `{tr.stage}` ({status_label} — {tr.passed} passed, {tr.failed} failed, {tr.errors} errors via `{tr.runner}`)"
+            f"### Stage `{tr.stage}` ({status_label}: {tr.passed} passed, {tr.failed} failed, {tr.errors} errors via `{tr.runner}`)"
         )
         if not tr.compiled and tr.compile_errors:
             lines.append(f"- **Compilation Error:** `{tr.compile_errors.splitlines()[0][:200]}`")
         for f in tr.failures:
             loc = f" (line {f.line_number})" if f.line_number else ""
-            lines.append(f"- **`{f.test_class}#{f.test_method}`**{loc}: `{f.exception_type}` — {f.message}")
+            lines.append(f"- **`{f.test_class}#{f.test_method}`**{loc}: `{f.exception_type}`: {f.message}")
         lines.append("")
 
     if bugs:
