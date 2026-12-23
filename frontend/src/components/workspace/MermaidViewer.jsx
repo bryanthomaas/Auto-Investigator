@@ -12,10 +12,20 @@ const MAX_SCALE = 3.5;
 const MERMAID_SVG_CACHE = new Map();
 const MAX_CACHED_SVGS = 16;
 
+function extractClassNameFromNode(nodeEl) {
+  if (!nodeEl) return '';
+  const raw = (nodeEl.textContent || '').replace(/\s+/g, ' ').trim();
+  if (!raw) return '';
+  return raw.replace(/\s*\((class|interface|enum|record|test)\)\s*$/i, '').trim();
+}
+
 const MermaidViewer = React.memo(function MermaidViewer({
   chart,
   title = 'System architecture flow',
   minHeightClass = 'h-[560px]',
+  selectedNodeName = null,
+  onNodeSelect = null,
+  headerExtra = null,
 }) {
   const { isDark } = useTheme();
   const [svgContent, setSvgContent] = useState('');
@@ -27,12 +37,14 @@ const MermaidViewer = React.memo(function MermaidViewer({
   const [error, setError] = useState(null);
 
   const canvasRef = useRef(null);
+  const svgWrapperRef = useRef(null);
   const fullscreenRef = useRef(null);
   const scaleRef = useRef(DEFAULT_SCALE);
   const panRef = useRef({ x: 0, y: 0 });
   const activePointersRef = useRef(new Map());
   const pinchStartRef = useRef(null);
   const dragStartRef = useRef({ x: 0, y: 0, panX: 0, panY: 0 });
+  const movedDuringDragRef = useRef(false);
 
   useDialogFocus(fullscreen, fullscreenRef);
 
@@ -143,6 +155,38 @@ const MermaidViewer = React.memo(function MermaidViewer({
     };
   }, [chart, isDark]);
 
+  // Highlight selected class node inside SVG and smoothly center viewport onto it
+  useEffect(() => {
+    const wrapper = svgWrapperRef.current;
+    const canvas = canvasRef.current;
+    if (!wrapper || !svgContent) return;
+
+    const nodes = Array.from(wrapper.querySelectorAll('g.node'));
+    let matchedEl = null;
+    const targetName = (selectedNodeName || '').trim();
+
+    nodes.forEach((n) => {
+      const label = extractClassNameFromNode(n);
+      const isMatch = Boolean(targetName && label && label === targetName);
+      n.classList.toggle('mermaid-node-selected', isMatch);
+      if (isMatch) matchedEl = n;
+    });
+
+    if (matchedEl && canvas) {
+      const raf = requestAnimationFrame(() => {
+        const canvasRect = canvas.getBoundingClientRect();
+        const nodeRect = matchedEl.getBoundingClientRect();
+        if (!canvasRect.width || !nodeRect.width) return;
+        const dx = canvasRect.left + canvasRect.width / 2 - (nodeRect.left + nodeRect.width / 2);
+        const dy = canvasRect.top + canvasRect.height / 2 - (nodeRect.top + nodeRect.height / 2);
+        if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
+          setPan((prev) => ({ x: Math.round(prev.x + dx), y: Math.round(prev.y + dy) }));
+        }
+      });
+      return () => cancelAnimationFrame(raf);
+    }
+  }, [svgContent, selectedNodeName, fullscreen]);
+
   // Non-passive wheel handler for smooth mouse-wheel zoom + touchpad pinch/two-finger pan
   useEffect(() => {
     const el = canvasRef.current;
@@ -191,7 +235,11 @@ const MermaidViewer = React.memo(function MermaidViewer({
 
   const handlePointerDown = useCallback((e) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    movedDuringDragRef.current = false;
+    // Allow direct click events to reach SVG nodes without being hijacked by pointer capture
+    if (!(e.target instanceof Element && e.target.closest('g.node'))) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    }
     activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     if (activePointersRef.current.size === 2) {
@@ -215,6 +263,7 @@ const MermaidViewer = React.memo(function MermaidViewer({
     activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     if (activePointersRef.current.size === 2 && pinchStartRef.current) {
+      movedDuringDragRef.current = true;
       const pts = Array.from(activePointersRef.current.values());
       const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
       const ratio = dist / pinchStartRef.current.dist;
@@ -224,10 +273,17 @@ const MermaidViewer = React.memo(function MermaidViewer({
     }
 
     if (activePointersRef.current.size === 1 && dragging) {
-      setPan({
-        x: dragStartRef.current.panX + (e.clientX - dragStartRef.current.x),
-        y: dragStartRef.current.panY + (e.clientY - dragStartRef.current.y),
-      });
+      const dx = e.clientX - dragStartRef.current.x;
+      const dy = e.clientY - dragStartRef.current.y;
+      if (Math.hypot(dx, dy) > 5) {
+        movedDuringDragRef.current = true;
+      }
+      if (movedDuringDragRef.current) {
+        setPan({
+          x: dragStartRef.current.panX + dx,
+          y: dragStartRef.current.panY + dy,
+        });
+      }
     }
   }, [dragging]);
 
@@ -240,6 +296,17 @@ const MermaidViewer = React.memo(function MermaidViewer({
       setDragging(false);
     }
   }, []);
+
+  const handleSvgClick = useCallback(
+    (e) => {
+      if (!onNodeSelect || movedDuringDragRef.current) return;
+      const nodeEl = e.target instanceof Element ? e.target.closest('g.node') : null;
+      if (!nodeEl) return;
+      const clsName = extractClassNameFromNode(nodeEl);
+      if (clsName) onNodeSelect(clsName);
+    },
+    [onNodeSelect]
+  );
 
   const handleCopy = () => {
     navigator?.clipboard?.writeText(chart || '').catch(() => {});
@@ -259,9 +326,13 @@ const MermaidViewer = React.memo(function MermaidViewer({
       }`}
     >
       <div className="px-5 py-3.5 bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h3 className="text-[17px] font-semibold text-[var(--text-primary)]">{title}</h3>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-[17px] font-semibold text-[var(--text-primary)]">{title}</h3>
+            {headerExtra}
+          </div>
           <p className="text-[12.5px] text-[var(--text-muted)]">
+            {onNodeSelect ? 'Click any class node to inspect · ' : ''}
             Scroll or pinch to zoom · Drag or swipe to pan{fullscreen ? ' · Press Esc to exit' : ''}
           </p>
         </div>
@@ -343,13 +414,17 @@ const MermaidViewer = React.memo(function MermaidViewer({
           </div>
         ) : svgContent ? (
           <div
+            ref={svgWrapperRef}
+            onClick={handleSvgClick}
             style={{
               transform: `translate(${pan.x}px, ${pan.y}px) scale(${scale})`,
               transformOrigin: 'center center',
               transition: dragging ? 'none' : 'transform 110ms cubic-bezier(0.22, 1, 0.36, 1)',
             }}
             dangerouslySetInnerHTML={{ __html: svgContent }}
-            className="mermaid-canvas-transform p-8 [&_svg]:max-w-none [&_svg]:h-auto"
+            className={`mermaid-canvas-transform p-8 [&_svg]:max-w-none [&_svg]:h-auto ${
+              onNodeSelect ? 'mermaid-interactive' : ''
+            }`}
           />
         ) : (
           <div className="text-[14px] font-mono text-[var(--text-muted)]">Rendering diagram...</div>

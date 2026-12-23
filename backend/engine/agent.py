@@ -159,48 +159,71 @@ def _should_try_fallback_model(exc: Exception) -> bool:
     )
 
 
+def _build_model_chain(primary: Optional[str] = None) -> List[str]:
+    """Ordered model failover chain so 503 demand spikes fail over quickly."""
+    candidates = [
+        primary or settings.gemini_model,
+        settings.gemini_fallback_model,
+        "gemini-flash-latest",
+        "gemini-2.5-flash",
+    ]
+    seen: set[str] = set()
+    chain: List[str] = []
+    for m in candidates:
+        clean = (m or "").strip()
+        if clean and clean not in seen:
+            seen.add(clean)
+            chain.append(clean)
+    return chain
+
+
+def _new_gemini_client(api_key: str, *, fast_fail: bool = False) -> genai.Client:
+    """Create a GenAI client with bounded retry/timeout so 503 spikes fail over rapidly."""
+    if fast_fail:
+        http_opts = {"timeout": 8_000, "retry_options": {"attempts": 1}}
+    else:
+        http_opts = {
+            "timeout": 30_000,
+            "retry_options": {"attempts": 2, "initial_delay": 0.5, "max_delay": 2.0},
+        }
+    return genai.Client(api_key=api_key, http_options=http_opts)
+
+
 def verify_gemini_availability(
     api_key: Optional[str] = None,
     model_name: Optional[str] = None,
 ) -> Tuple[bool, str, Optional[str]]:
+    """
+    Validates a Gemini API key against the lightweight models.list control-plane endpoint (~200ms),
+    avoiding slow inference retries and 503 demand spikes on individual models.
+    """
     key = (api_key or settings.gemini_api_key or "").strip()
     if not key or key.lower() == "placeholder":
         return False, "No Gemini API key configured. Static analysis & JUnit execution still work locally.", "NO_KEY"
 
-    primary = model_name or settings.gemini_model
-    models = [primary]
-    if not model_name and settings.gemini_fallback_model and settings.gemini_fallback_model != primary:
-        models.append(settings.gemini_fallback_model)
-
-    client = genai.Client(api_key=key)
-    last_exc: Optional[Exception] = None
-    last_model = primary
-    for target in models:
-        last_model = target
-        try:
-            if hasattr(client, "interactions") and hasattr(client.interactions, "create"):
-                inter = client.interactions.create(model=target, input="ping")
-                if getattr(inter, "status", None) == "failed":
-                    errs = getattr(inter, "errors", None) or "Interaction failed."
-                    raise RuntimeError(str(errs))
-            else:
-                client.models.generate_content(model=target, contents="ping")
-            return True, f"Gemini API connected ({target}).", None
-        except Exception as exc:
-            last_exc = exc
-            if _should_try_fallback_model(exc) and target != models[-1]:
-                continue
-            break
-
-    msg = str(last_exc or "Unknown Gemini error")
-    upper = msg.upper()
-    if last_exc and _is_capacity_or_rate_limit(last_exc):
-        return False, f"Gemini rate limit or temporary overload: {msg[:180]}", "RATE_LIMIT"
-    if any(tok in upper for tok in ("401", "403", "API_KEY", "UNAUTHENTICATED", "PERMISSION_DENIED")):
-        return False, "Invalid or unauthorized Gemini API key.", "INVALID_KEY"
-    if "404" in upper or "NOT_FOUND" in upper:
-        return False, f"Gemini model '{last_model}' not found.", "MODEL_NOT_FOUND"
-    return False, f"Gemini connection error: {msg[:200]}", "CONNECTION_ERROR"
+    target = model_name or settings.gemini_model
+    try:
+        client = _new_gemini_client(key, fast_fail=True)
+        if hasattr(client, "models") and hasattr(client.models, "list"):
+            next(iter(client.models.list(config={"page_size": 1})), None)
+        elif hasattr(client, "interactions") and hasattr(client.interactions, "create"):
+            inter = client.interactions.create(model=target, input="ping")
+            if getattr(inter, "status", None) == "failed":
+                raise RuntimeError(str(getattr(inter, "errors", None) or "Interaction failed."))
+        else:
+            client.models.generate_content(model=target, contents="ping")
+        return True, f"Gemini API key verified ({target} with automatic failover).", None
+    except Exception as exc:
+        msg = str(exc)
+        upper = msg.upper()
+        if any(tok in upper for tok in ("400", "401", "403", "API_KEY", "API KEY", "UNAUTHENTICATED", "PERMISSION_DENIED")):
+            return False, "Invalid or unauthorized Gemini API key.", "INVALID_KEY"
+        if _is_capacity_or_rate_limit(exc):
+            # A transient 503/429 does not mean the key is invalid — accept it and rely on runtime failover.
+            return True, "Gemini API key accepted (Google API temporarily busy; automatic model failover enabled).", None
+        if "404" in upper or "NOT_FOUND" in upper:
+            return False, f"Gemini model '{target}' not found.", "MODEL_NOT_FOUND"
+        return False, f"Gemini connection error: {msg[:200]}", "CONNECTION_ERROR"
 
 
 class AgentToolbox:
@@ -503,10 +526,8 @@ def _run_gemini_loop(
     Executes the multi-turn Gemini Interactions tool-calling loop.
     Returns (parsed_json_or_none, model_used, warning_or_none).
     """
-    client = client_override or genai.Client(api_key=api_key)
-    models_to_try = [settings.gemini_model]
-    if settings.gemini_fallback_model and settings.gemini_fallback_model != settings.gemini_model:
-        models_to_try.append(settings.gemini_fallback_model)
+    client = client_override or _new_gemini_client(api_key)
+    models_to_try = _build_model_chain()
 
     hints_summary = (
         json.dumps([b.model_dump() for b in static_bugs[:10]], indent=2)
@@ -1127,10 +1148,8 @@ def _call_gemini_text(
     if client_override is None and (not effective_key or effective_key.lower() == "placeholder"):
         raise ValueError("A Gemini API key is required for interactive AI features. Add your key in the top-right API keys menu.")
 
-    client = client_override or genai.Client(api_key=effective_key)
-    models_to_try = [settings.gemini_model]
-    if settings.gemini_fallback_model and settings.gemini_fallback_model != settings.gemini_model:
-        models_to_try.append(settings.gemini_fallback_model)
+    client = client_override or _new_gemini_client(effective_key)
+    models_to_try = _build_model_chain()
 
     last_err = ""
     for model in models_to_try:

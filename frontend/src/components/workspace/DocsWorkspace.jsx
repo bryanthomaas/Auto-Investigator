@@ -53,6 +53,48 @@ const VISIBILITY_TONES = {
   package: 'neutral',
 };
 
+function sanitizeMermaidText(text) {
+  return String(text || '')
+    .replace(/["`<>\\[\]{}]/g, '')
+    .trim()
+    .slice(0, 60);
+}
+
+function buildFocusedClassMermaid(cls, allClasses, usedByMap) {
+  if (!cls) return '';
+  const byName = new Map();
+  allClasses.forEach((c) => {
+    if (!byName.has(c.name) || !c.is_test) byName.set(c.name, c);
+  });
+
+  const outgoing = (cls.depends_on || []).filter((n) => n !== cls.name).slice(0, 10);
+  const incoming = (usedByMap[cls.name] || []).filter((n) => n !== cls.name && !outgoing.includes(n)).slice(0, 10);
+
+  const lines = ['graph TD'];
+  const idMap = new Map();
+  const addNode = (name) => {
+    if (idMap.has(name)) return idMap.get(name);
+    const id = `N${idMap.size}`;
+    idMap.set(name, id);
+    const meta = byName.get(name);
+    const kind = meta ? (meta.is_test ? 'test' : meta.kind || 'class') : 'class';
+    lines.push(`    ${id}["${sanitizeMermaidText(`${name} (${kind})`)}"]`);
+    return id;
+  };
+
+  const centerId = addNode(cls.name);
+  outgoing.forEach((dep) => {
+    const depId = addNode(dep);
+    lines.push(`    ${centerId} --> ${depId}`);
+  });
+  incoming.forEach((caller) => {
+    const callerId = addNode(caller);
+    lines.push(`    ${callerId} --> ${centerId}`);
+  });
+
+  return lines.join('\n');
+}
+
 function parseMethodParts(method) {
   const sig = method.signature || `${method.return_type || ''} ${method.name}()`;
   const idx = sig.indexOf('(');
@@ -124,6 +166,8 @@ export default function DocsWorkspace({
   const deferredSearchQuery = useDeferredValue(searchQuery);
   const [selectedClassKey, setSelectedClassKey] = useState(null);
   const [selectedFilePath, setSelectedFilePath] = useState(null);
+  const [graphViewMode, setGraphViewMode] = useState('auto'); // 'auto' | 'full'
+  const classRowRefs = useRef(new Map());
 
   // Expandable Method Snippet & Per-Method AI state
   const [expandedMethods, setExpandedMethods] = useState({});
@@ -291,9 +335,44 @@ export default function DocsWorkspace({
 
   const handleJumpToClass = useCallback((classTarget) => {
     setClassScope('all');
+    setGraphViewMode('auto');
     setSelectedClassKey(classTarget);
     setActiveSection('classes');
   }, []);
+
+  const handleMermaidNodeSelect = useCallback(
+    (nodeClassName) => {
+      if (!nodeClassName) return;
+      const match =
+        classes.find((c) => c.name === nodeClassName && !c.is_test) ||
+        classes.find((c) => c.name === nodeClassName);
+      if (!match) return;
+      setClassScope('all');
+      setClassFilter('');
+      setSelectedClassKey(match.file_path);
+      setActiveSection('classes');
+      requestAnimationFrame(() => {
+        const el = classRowRefs.current.get(match.file_path);
+        if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      });
+    },
+    [classes]
+  );
+
+  // Show the selected class inside the Mermaid chart: highlight it in the repo overview graph
+  // if present, or dynamically build a focused dependency neighborhood subgraph around it.
+  const activeClassGraph = useMemo(() => {
+    const baseChart = report?.mermaid_diagram || '';
+    if (!selectedClass) return { chart: baseChart, focused: false };
+    const inBase = baseChart.includes(`"${selectedClass.name} (`);
+    if (inBase || graphViewMode === 'full') {
+      return { chart: baseChart, focused: false };
+    }
+    return {
+      chart: buildFocusedClassMermaid(selectedClass, classes, usedByMap),
+      focused: true,
+    };
+  }, [report?.mermaid_diagram, selectedClass, graphViewMode, classes, usedByMap]);
 
   const handleJumpToFile = useCallback((filePath) => {
     setSelectedFilePath(filePath);
@@ -434,8 +513,13 @@ export default function DocsWorkspace({
       <div className="flex-1 flex overflow-hidden">
         <DocsSidebar activeSection={activeSection} onSelectSection={setActiveSection} report={report} />
 
-        <main ref={mainRef} className="flex-1 overflow-y-auto px-6 py-7 md:px-10 md:py-8">
-          <div className="max-w-[1440px] mx-auto w-full">
+        <main
+          ref={mainRef}
+          className={`flex-1 overflow-y-auto ${
+            activeSection === 'file_tree' ? 'px-4 py-4 md:px-6 md:py-5' : 'px-6 py-7 md:px-10 md:py-8'
+          }`}
+        >
+          <div className={`${activeSection === 'file_tree' ? 'max-w-none' : 'max-w-[1440px]'} mx-auto w-full`}>
             {report?.llm_warning && (
               <div className="mb-6 px-4 py-3.5 rounded-[10px] bg-[var(--warning-soft)] border border-[var(--warning-border)] text-[var(--warning-ink)] text-[14px] flex items-start gap-2.5">
                 <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" strokeWidth={2} />
@@ -558,6 +642,7 @@ export default function DocsWorkspace({
                       chart={report.mermaid_diagram}
                       title="System architecture flow"
                       minHeightClass="h-[560px]"
+                      onNodeSelect={handleMermaidNodeSelect}
                     />
                   </Suspense>
                 )}
@@ -583,12 +668,29 @@ export default function DocsWorkspace({
                 {/* Row 1: Mermaid Graph Left (7 cols) + All/Prod/Tests Class Table Right (5 cols) */}
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
                   <div className="lg:col-span-7 min-w-0">
-                    {report?.mermaid_diagram ? (
+                    {activeClassGraph.chart ? (
                       <Suspense fallback={<DiagramFallback />}>
                         <MermaidViewer
-                          chart={report.mermaid_diagram}
-                          title="Class dependency graph"
+                          chart={activeClassGraph.chart}
+                          title={
+                            activeClassGraph.focused && selectedClass
+                              ? `${selectedClass.name} dependency graph`
+                              : 'Class dependency graph'
+                          }
                           minHeightClass="h-[540px]"
+                          selectedNodeName={selectedClass?.name || null}
+                          onNodeSelect={handleMermaidNodeSelect}
+                          headerExtra={
+                            activeClassGraph.focused ? (
+                              <button
+                                type="button"
+                                onClick={() => setGraphViewMode('full')}
+                                className="px-2 py-0.5 rounded-[6px] text-[12px] font-mono bg-[var(--accent-soft)] text-[var(--accent-ink)] border border-[var(--accent-border)] hover:border-[var(--accent)]"
+                              >
+                                Show full graph
+                              </button>
+                            ) : null
+                          }
                         />
                       </Suspense>
                     ) : (
@@ -658,8 +760,15 @@ export default function DocsWorkspace({
                         return (
                           <button
                             key={cls.file_path}
+                            ref={(el) => {
+                              if (el) classRowRefs.current.set(cls.file_path, el);
+                              else classRowRefs.current.delete(cls.file_path);
+                            }}
                             type="button"
-                            onClick={() => setSelectedClassKey(cls.file_path)}
+                            onClick={() => {
+                              setGraphViewMode('auto');
+                              setSelectedClassKey(cls.file_path);
+                            }}
                             className={`w-full text-left px-4 py-3 transition-colors border-l-[3px] ${
                               isSelected
                                 ? 'bg-[var(--accent-soft)] border-l-[var(--accent)]'

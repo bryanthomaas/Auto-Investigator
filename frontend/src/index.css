@@ -251,6 +251,33 @@
   }
 }
 
+/* Interactive Mermaid node click & active highlight */
+.mermaid-interactive g.node {
+  cursor: pointer;
+}
+
+.mermaid-interactive g.node:hover rect,
+.mermaid-interactive g.node:hover polygon,
+.mermaid-interactive g.node:hover path {
+  stroke: var(--accent) !important;
+  stroke-width: 2.25px !important;
+}
+
+.mermaid-interactive g.node.mermaid-node-selected rect,
+.mermaid-interactive g.node.mermaid-node-selected polygon,
+.mermaid-interactive g.node.mermaid-node-selected path {
+  stroke: var(--accent) !important;
+  stroke-width: 3px !important;
+  fill: var(--accent-soft) !important;
+  filter: drop-shadow(0 0 10px color-mix(in srgb, var(--accent) 45%, transparent));
+}
+
+.mermaid-interactive g.node.mermaid-node-selected .nodeLabel,
+.mermaid-interactive g.node.mermaid-node-selected text,
+.mermaid-interactive g.node.mermaid-node-selected span {
+  font-weight: 700 !important;
+}
+
 /* Theme-aware scrollbar */
 ::-webkit-scrollbar {
   width: 8px;

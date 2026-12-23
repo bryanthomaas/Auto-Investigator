@@ -160,18 +160,18 @@ export default function FileTreeExplorer({ jobId, fileTree = [], globalSearch = 
               type="button"
               aria-expanded={isOpen}
               onClick={() => toggleDir(node.path)}
-              style={{ paddingLeft: `${depth * 14 + 10}px` }}
-              className="w-full py-1.5 pr-3 flex items-center gap-1.5 text-left text-[13.5px] font-mono text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] rounded-[6px] transition-colors"
+              style={{ paddingLeft: `${depth * 16 + 12}px` }}
+              className="w-full py-2 pr-3 flex items-center gap-2 text-left text-[14.5px] font-mono text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] rounded-[7px] transition-colors"
             >
               {isOpen ? (
-                <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)] flex-shrink-0" />
+                <ChevronDown className="w-4 h-4 text-[var(--text-muted)] flex-shrink-0" />
               ) : (
-                <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] flex-shrink-0" />
+                <ChevronRight className="w-4 h-4 text-[var(--text-muted)] flex-shrink-0" />
               )}
               {isOpen ? (
-                <FolderOpen className="w-4 h-4 text-[var(--accent)] flex-shrink-0" strokeWidth={1.75} />
+                <FolderOpen className="w-[18px] h-[18px] text-[var(--accent)] flex-shrink-0" strokeWidth={1.75} />
               ) : (
-                <Folder className="w-4 h-4 text-[var(--accent)] flex-shrink-0" strokeWidth={1.75} />
+                <Folder className="w-[18px] h-[18px] text-[var(--accent)] flex-shrink-0" strokeWidth={1.75} />
               )}
               <span className="truncate font-medium">{node.name}</span>
             </button>
@@ -186,15 +186,15 @@ export default function FileTreeExplorer({ jobId, fileTree = [], globalSearch = 
           key={node.path}
           type="button"
           onClick={() => openFile(node.path)}
-          style={{ paddingLeft: `${depth * 14 + 26}px` }}
-          className={`w-full py-1.5 pr-3 flex items-center gap-2 text-left text-[13px] font-mono rounded-[6px] transition-colors ${
+          style={{ paddingLeft: `${depth * 16 + 30}px` }}
+          className={`w-full py-2 pr-3 flex items-center gap-2.5 text-left text-[14px] font-mono rounded-[7px] transition-colors ${
             isSelected
               ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)] font-semibold'
               : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
           }`}
         >
           <FileCode2
-            className={`w-3.5 h-3.5 flex-shrink-0 ${
+            className={`w-4 h-4 flex-shrink-0 ${
               isSelected ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
             }`}
             strokeWidth={1.75}
@@ -206,25 +206,25 @@ export default function FileTreeExplorer({ jobId, fileTree = [], globalSearch = 
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-      {/* Left: Collapsible Folder Tree */}
-      <Card className="lg:col-span-4 min-w-0 flex flex-col overflow-hidden border-[var(--border-strong)] h-[680px]">
-        <div className="p-3.5 bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)] space-y-2.5">
+      {/* Left: Full-Height Collapsible Folder Tree */}
+      <Card className="lg:col-span-4 xl:col-span-3 min-w-0 flex flex-col overflow-hidden border-[var(--border-strong)] h-[calc(100vh-176px)] min-h-[680px]">
+        <div className="p-4 bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)] space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[14px] font-semibold text-[var(--text-primary)]">
+            <span className="text-[15.5px] font-semibold text-[var(--text-primary)]">
               Explorer ({filteredPaths.length})
             </span>
-            <div className="flex items-center gap-1.5 text-[12px]">
+            <div className="flex items-center gap-1.5 text-[13px]">
               <button
                 type="button"
                 onClick={expandAll}
-                className="px-2 py-0.5 rounded-[5px] text-[var(--accent-ink)] hover:bg-[var(--accent-soft)] font-medium"
+                className="px-2.5 py-1 rounded-[6px] text-[var(--accent-ink)] hover:bg-[var(--accent-soft)] font-medium"
               >
                 Expand
               </button>
               <button
                 type="button"
                 onClick={collapseAll}
-                className="px-2 py-0.5 rounded-[5px] text-[var(--text-muted)] hover:bg-[var(--bg-surface)] font-medium"
+                className="px-2.5 py-1 rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-surface)] font-medium"
               >
                 Collapse
               </button>
@@ -233,7 +233,7 @@ export default function FileTreeExplorer({ jobId, fileTree = [], globalSearch = 
 
           <div className="relative">
             <Search
-              className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
               strokeWidth={1.75}
             />
             <input
@@ -242,31 +242,31 @@ export default function FileTreeExplorer({ jobId, fileTree = [], globalSearch = 
               value={localFilter}
               onChange={(e) => setLocalFilter(e.target.value)}
               placeholder="Filter files or folders"
-              className="w-full h-8 pl-8 pr-3 text-[13px] bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-[7px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)]"
+              className="w-full h-10 pl-9 pr-3 text-[14px] bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-[8px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)]"
             />
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
+        <div className="flex-1 overflow-y-auto p-2.5 space-y-0.5">
           {treeNodes.length > 0 ? (
             renderNodes(treeNodes)
           ) : (
-            <div className="p-6 text-center text-[13.5px] text-[var(--text-muted)]">
+            <div className="p-6 text-center text-[14.5px] text-[var(--text-muted)]">
               No files match that filter.
             </div>
           )}
         </div>
       </Card>
 
-      {/* Right: Line-Numbered JetBrains Mono File Viewer */}
-      <Card className="lg:col-span-8 min-w-0 flex flex-col overflow-hidden border-[var(--border-strong)] h-[680px]">
-        <div className="px-4 py-3 bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2">
-          <div className="font-mono text-[13.5px] font-semibold text-[var(--text-primary)] truncate">
+      {/* Right: Spacious Full-Screen Line-Numbered JetBrains Mono File Viewer */}
+      <Card className="lg:col-span-8 xl:col-span-9 min-w-0 flex flex-col overflow-hidden border-[var(--border-strong)] h-[calc(100vh-176px)] min-h-[680px]">
+        <div className="px-5 py-3.5 bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2">
+          <div className="font-mono text-[15px] font-semibold text-[var(--text-primary)] truncate">
             {selectedPath || 'Select a file from the tree'}
           </div>
           {activeFile?.code && (
-            <div className="flex items-center gap-2.5">
-              <span className="text-[12px] font-mono text-[var(--text-muted)] tabular">
+            <div className="flex items-center gap-3">
+              <span className="text-[13px] font-mono text-[var(--text-muted)] tabular">
                 {activeFile.total_lines} lines{activeFile.truncated ? ' (showing first 1500)' : ''}
               </span>
               <Button
@@ -278,32 +278,32 @@ export default function FileTreeExplorer({ jobId, fileTree = [], globalSearch = 
                   setTimeout(() => setCopied(false), 1800);
                 }}
               >
-                {copied ? <Check className="w-3.5 h-3.5 text-[var(--positive)]" /> : <Copy className="w-3.5 h-3.5" />}
+                {copied ? <Check className="w-4 h-4 text-[var(--positive)]" /> : <Copy className="w-4 h-4" />}
                 <span>{copied ? 'Copied' : 'Copy'}</span>
               </Button>
             </div>
           )}
         </div>
 
-        <div className="flex-1 overflow-auto bg-[var(--bg-surface)] p-3 font-mono text-[13px] leading-[1.65]">
+        <div className="flex-1 overflow-auto bg-[var(--bg-surface)] p-4 font-mono text-[14.5px] leading-[1.72]">
           {isFetching ? (
-            <div className="h-full flex items-center justify-center gap-2 text-[var(--text-muted)]">
-              <Loader2 className="w-4 h-4 animate-spin text-[var(--accent)]" />
+            <div className="h-full flex items-center justify-center gap-2.5 text-[15px] text-[var(--text-muted)]">
+              <Loader2 className="w-5 h-5 animate-spin text-[var(--accent)]" />
               <span>Loading file...</span>
             </div>
           ) : activeFile?.error ? (
-            <div className="p-6 text-[var(--negative-ink)]">{activeFile.error}</div>
+            <div className="p-6 text-[15px] text-[var(--negative-ink)]">{activeFile.error}</div>
           ) : activeFile?.lines ? (
             activeFile.lines.map((row) => (
-              <div key={row.line} className="flex gap-4 hover:bg-[var(--bg-subtle)] px-2 rounded-[4px]">
-                <span className="w-11 text-right select-none text-[var(--text-muted)] tabular flex-shrink-0">
+              <div key={row.line} className="flex gap-5 hover:bg-[var(--bg-subtle)] px-2.5 rounded-[4px]">
+                <span className="w-12 text-right select-none text-[var(--text-muted)] tabular flex-shrink-0">
                   {row.line}
                 </span>
                 <span className="whitespace-pre text-[var(--text-primary)]">{row.text || ' '}</span>
               </div>
             ))
           ) : (
-            <div className="h-full flex items-center justify-center text-[var(--text-muted)] font-sans text-[14.5px]">
+            <div className="h-full flex items-center justify-center text-[var(--text-muted)] font-sans text-[15.5px]">
               Click any file in the left folder tree to open its source code.
             </div>
           )}

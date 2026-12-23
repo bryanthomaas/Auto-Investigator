@@ -20,7 +20,7 @@ const GuideModal = lazy(() => import('../common/GuideModal'));
 
 // Real public Java GitHub repositories only (no fake local demo fixture)
 const SAMPLE_REPOS = [
-  { label: 'junit-team/junit5-samples', url: 'https://github.com/junit-team/junit5-samples', primary: true },
+  { label: 'junit-team/junit5-samples', url: 'https://github.com/junit-team/junit5-samples' },
   { label: 'google/gson', url: 'https://github.com/google/gson' },
   { label: 'apache/commons-lang', url: 'https://github.com/apache/commons-lang' },
   { label: 'google/guava', url: 'https://github.com/google/guava' },
@@ -241,8 +241,6 @@ export default function LandingPage({
                       className={`pressable h-9 px-3.5 rounded-[9px] text-[13px] font-mono border inline-flex items-center gap-2 transition-colors ${
                         isLoaded
                           ? 'bg-[var(--cta-bg)] text-[var(--cta-ink)] border-[var(--cta-bg)] font-semibold shadow-card'
-                          : sample.primary
-                          ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)] border-[var(--accent-border)] hover:border-[var(--accent)] font-semibold'
                           : 'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-strong)] hover:border-[var(--accent)] hover:text-[var(--accent-ink)]'
                       }`}
                     >
