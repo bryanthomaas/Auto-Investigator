@@ -8,6 +8,7 @@
   html {
     font-size: 16px;
     background-color: var(--bg-canvas);
+    scrollbar-gutter: stable;
   }
 
   html,
@@ -61,59 +62,151 @@
     box-shadow: var(--shadow-float);
   }
 
-  /* Subtle entrance transition */
+  /* Staggered entrances & spring micro-interactions */
   .panel-enter {
-    animation: panel-rise 180ms var(--ease-out) backwards;
+    animation: panel-rise 260ms var(--ease-spring-soft) backwards;
+  }
+
+  .hero-lead {
+    animation: hero-rise 460ms var(--ease-spring-soft) var(--delay, 0ms) both;
+  }
+
+  .hero-support {
+    animation: support-rise 400ms var(--ease-spring-soft) var(--delay, 0ms) both;
+  }
+
+  .pill-pop {
+    animation: pill-bounce-in 360ms var(--ease-spring) var(--delay, 0ms) both;
+  }
+
+  .kpi-enter {
+    animation: kpi-pop 340ms var(--ease-spring-soft) var(--delay, 0ms) both;
+  }
+
+  .slide-from-right {
+    animation: tab-slide-right 240ms var(--ease-spring-soft) backwards;
+  }
+
+  .slide-from-left {
+    animation: tab-slide-left 240ms var(--ease-spring-soft) backwards;
   }
 
   .popover-enter {
     transform-origin: top right;
-    animation: popover-drop 170ms var(--ease-out) backwards;
+    animation: popover-drop 210ms var(--ease-spring) backwards;
   }
 
   .modal-enter {
     transform-origin: center;
-    animation: modal-scale 210ms var(--ease-out) backwards;
+    animation: modal-scale 260ms var(--ease-spring-soft) backwards;
   }
 
   .step-reveal {
-    animation: step-fade 190ms var(--ease-out) backwards;
+    animation: step-fade 220ms var(--ease-spring-soft) backwards;
+  }
+
+  .check-pop {
+    animation: icon-pop 280ms var(--ease-spring) both;
+  }
+
+  .theme-spin {
+    animation: theme-flip 300ms var(--ease-spring) both;
+  }
+
+  .milestone-done {
+    animation: milestone-pop 320ms var(--ease-spring) both;
   }
 
   .cta-pulse {
-    animation: cta-ring 800ms var(--ease-out) 1;
+    animation: cta-ring 780ms var(--ease-out) 1;
   }
 
   .pressable {
     transition:
-      transform 160ms var(--ease-out),
+      transform 220ms var(--ease-spring),
       background-color 150ms ease,
       border-color 150ms ease,
       color 150ms ease,
-      box-shadow 150ms ease;
-  }
-
-  .pressable:active:not(:disabled) {
-    transform: scale(0.97);
-  }
-
-  /* Smooth pointer-gated micro-interaction for the single Ask AI trigger */
-  .ask-ai-btn {
-    transition:
-      transform 160ms var(--ease-out),
-      background-color 160ms ease,
       box-shadow 180ms var(--ease-out);
   }
 
+  .pressable:active:not(:disabled) {
+    transform: scale(0.955);
+    transition-duration: 95ms;
+    transition-timing-function: var(--ease-out);
+  }
+
+  .card-lift {
+    transition:
+      transform 240ms var(--ease-spring),
+      border-color 160ms ease,
+      box-shadow 200ms var(--ease-out);
+  }
+
+  .card-lift:active:not(:disabled) {
+    transform: translateY(0) scale(0.98);
+    transition-duration: 95ms;
+  }
+
+  .chevron-spring {
+    transition: transform 240ms var(--ease-spring);
+  }
+
+  .logo-mark {
+    transition: transform 280ms var(--ease-spring);
+  }
+
+  .ask-ai-btn {
+    transition:
+      transform 230ms var(--ease-spring),
+      background-color 160ms ease,
+      box-shadow 200ms var(--ease-out);
+  }
+
   .ask-ai-btn:active:not(:disabled) {
-    transform: scale(0.97);
+    transform: scale(0.95);
+    transition-duration: 95ms;
   }
 
   @media (hover: hover) and (pointer: fine) {
-    .ask-ai-btn:hover:not(:disabled) {
-      transform: translateY(-1px);
-      box-shadow: 0 6px 18px color-mix(in srgb, var(--accent) 32%, transparent);
+    .pressable:hover:not(:disabled) {
+      transform: translateY(-1.5px);
     }
+
+    .card-lift:hover:not(:disabled) {
+      transform: translateY(-3px);
+      box-shadow: 0 10px 26px color-mix(in srgb, var(--accent) 16%, transparent);
+    }
+
+    .ask-ai-btn:hover:not(:disabled) {
+      transform: translateY(-2px) scale(1.02);
+      box-shadow: 0 8px 22px color-mix(in srgb, var(--accent) 36%, transparent);
+    }
+
+    .group:hover .logo-mark {
+      transform: rotate(-6deg) scale(1.08);
+    }
+  }
+
+  /* Sliding tab indicator pill */
+  .sliding-tab-indicator {
+    transition:
+      transform 270ms var(--ease-spring),
+      width 270ms var(--ease-spring),
+      opacity 150ms ease;
+    will-change: transform, width;
+  }
+
+  /* Fixed-width zero-CLS stateful button label stack */
+  .stable-label {
+    display: inline-grid;
+    align-items: center;
+    justify-items: center;
+  }
+
+  .stable-label > * {
+    grid-column: 1;
+    grid-row: 1;
   }
 
   /* Drawer transitions */
@@ -158,7 +251,29 @@
 @keyframes panel-rise {
   from {
     opacity: 0.92;
-    transform: translateY(6px);
+    transform: translateY(8px) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes hero-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes support-rise {
+  from {
+    opacity: 0;
+    transform: translateY(9px);
   }
   to {
     opacity: 1;
@@ -166,10 +281,85 @@
   }
 }
 
+@keyframes pill-bounce-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes kpi-pop {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes tab-slide-right {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes tab-slide-left {
+  from {
+    opacity: 0;
+    transform: translateX(-14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes icon-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.55) rotate(-14deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes theme-flip {
+  0% {
+    opacity: 0.35;
+    transform: rotate(-55deg) scale(0.7);
+  }
+  100% {
+    opacity: 1;
+    transform: rotate(0deg) scale(1);
+  }
+}
+
+@keyframes milestone-pop {
+  0% {
+    transform: scale(0.75);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
 @keyframes popover-drop {
   from {
     opacity: 0;
-    transform: translateY(-4px) scale(0.96);
+    transform: translateY(-6px) scale(0.95);
   }
   to {
     opacity: 1;
@@ -180,18 +370,18 @@
 @keyframes modal-scale {
   from {
     opacity: 0;
-    transform: scale(0.96);
+    transform: translateY(8px) scale(0.94);
   }
   to {
     opacity: 1;
-    transform: scale(1);
+    transform: translateY(0) scale(1);
   }
 }
 
 @keyframes step-fade {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(5px);
   }
   to {
     opacity: 1;
@@ -201,10 +391,10 @@
 
 @keyframes cta-ring {
   0% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 48%, transparent);
   }
   65% {
-    box-shadow: 0 0 0 10px color-mix(in srgb, var(--accent) 0%, transparent);
+    box-shadow: 0 0 0 11px color-mix(in srgb, var(--accent) 0%, transparent);
   }
   100% {
     box-shadow: 0 0 0 0 transparent;
@@ -222,15 +412,26 @@
 
 @media (prefers-reduced-motion: reduce) {
   .panel-enter,
+  .hero-lead,
+  .hero-support,
+  .pill-pop,
+  .kpi-enter,
+  .slide-from-right,
+  .slide-from-left,
   .popover-enter,
   .modal-enter,
-  .step-reveal {
+  .step-reveal,
+  .check-pop,
+  .theme-spin,
+  .milestone-done {
     animation-name: fade-only;
     animation-duration: 120ms;
+    animation-delay: 0ms !important;
   }
 
   .drawer-panel,
-  .toast-item {
+  .toast-item,
+  .sliding-tab-indicator {
     transform: none !important;
     transition: opacity 150ms ease;
   }
@@ -240,13 +441,19 @@
     animation: none !important;
   }
 
-  .mermaid-canvas-transform {
+  .mermaid-canvas-transform,
+  .chevron-spring,
+  .logo-mark {
     transition: none !important;
   }
 
+  .pressable:hover,
   .pressable:active,
+  .card-lift:hover,
+  .card-lift:active,
   .ask-ai-btn:hover,
-  .ask-ai-btn:active {
+  .ask-ai-btn:active,
+  .group:hover .logo-mark {
     transform: none !important;
   }
 }

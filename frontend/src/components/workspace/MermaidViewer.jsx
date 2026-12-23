@@ -366,11 +366,14 @@ const MermaidViewer = React.memo(function MermaidViewer({
           </Button>
           <Button size="sm" variant="secondary" onClick={handleCopy}>
             {copied ? (
-              <Check className="w-4 h-4 text-[var(--positive)]" strokeWidth={2} />
+              <Check key="check" className="check-pop w-4 h-4 text-[var(--positive)]" strokeWidth={2} />
             ) : (
               <Copy className="w-4 h-4" strokeWidth={1.75} />
             )}
-            <span>{copied ? 'Copied' : 'Copy'}</span>
+            <span className="stable-label">
+              <span className={!copied ? '' : 'invisible'}>Copy</span>
+              <span className={copied ? '' : 'invisible'}>Copied</span>
+            </span>
           </Button>
           <Button
             size="sm"

@@ -178,7 +178,7 @@ export default function TopHeader({
         )}
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 flex-shrink-0">
         {/* Single Uniform Ask AI Button */}
         <Button variant="primary" size="sm" onClick={onOpenAskAI} className="ask-ai-btn">
           <Sparkles className="w-4 h-4" strokeWidth={2} />
@@ -212,20 +212,26 @@ export default function TopHeader({
           aria-label={isDark ? 'Switch to Light mode' : 'Switch to Dark mode'}
         >
           {isDark ? (
-            <Sun className="w-4 h-4 text-[var(--accent-ink)]" strokeWidth={1.75} />
+            <Sun key="sun" className="theme-spin w-4 h-4 text-[var(--accent-ink)]" strokeWidth={1.75} />
           ) : (
-            <Moon className="w-4 h-4 text-[var(--accent)]" strokeWidth={1.75} />
+            <Moon key="moon" className="theme-spin w-4 h-4 text-[var(--accent)]" strokeWidth={1.75} />
           )}
-          <span className="hidden 2xl:inline">{isDark ? 'Light' : 'Dark'}</span>
+          <span className="hidden 2xl:inline-grid stable-label">
+            <span className={isDark ? '' : 'invisible'}>Light</span>
+            <span className={!isDark ? '' : 'invisible'}>Dark</span>
+          </span>
         </Button>
 
         <Button variant="secondary" size="sm" onClick={handleCopyAll}>
           {copied ? (
-            <Check className="w-4 h-4 text-[var(--positive)]" strokeWidth={2} />
+            <Check key="check" className="check-pop w-4 h-4 text-[var(--positive)]" strokeWidth={2} />
           ) : (
             <Copy className="w-4 h-4 text-[var(--text-secondary)]" strokeWidth={1.75} />
           )}
-          <span className="hidden xl:inline">{copied ? 'Copied' : 'Copy MD'}</span>
+          <span className="hidden xl:inline-grid stable-label">
+            <span className={!copied ? '' : 'invisible'}>Copy MD</span>
+            <span className={copied ? '' : 'invisible'}>Copied</span>
+          </span>
         </Button>
 
         {downloadUrl && (

@@ -3,6 +3,13 @@ import { createPortal } from 'react-dom';
 import { BookOpen, Check, Cpu, KeyRound, Sparkles, X } from 'lucide-react';
 import useDialogFocus from '../../hooks/useDialogFocus';
 import { Button, Badge } from '../ui/primitives';
+import SlidingTabs from '../ui/SlidingTabs';
+
+const GUIDE_TABS = [
+  { id: 'workflow', label: 'How it works' },
+  { id: 'glossary', label: 'Glossary' },
+  { id: 'modes', label: 'Offline vs AI Mode' },
+];
 
 const WORKFLOW_STEPS = [
   {
@@ -66,9 +73,17 @@ const COMPARISON_ROWS = [
 
 export default function GuideModal({ isOpen, onClose, onOpenKeys }) {
   const [tab, setTab] = useState('workflow'); // 'workflow' | 'glossary' | 'modes'
+  const [tabDir, setTabDir] = useState(1);
   const dialogRef = useRef(null);
 
   useDialogFocus(isOpen, dialogRef);
+
+  const handleTabChange = (nextTab) => {
+    const oldIdx = GUIDE_TABS.findIndex((t) => t.id === tab);
+    const nextIdx = GUIDE_TABS.findIndex((t) => t.id === nextTab);
+    setTabDir(nextIdx >= oldIdx ? 1 : -1);
+    setTab(nextTab);
+  };
 
   useEffect(() => {
     if (!isOpen) return;
@@ -103,32 +118,14 @@ export default function GuideModal({ isOpen, onClose, onOpenKeys }) {
             <h2 className="text-[19px] font-semibold text-[var(--text-primary)]">Guide</h2>
           </div>
 
-          <div
-            role="tablist"
-            aria-label="Guide sections"
-            className="inline-flex bg-[var(--bg-canvas)] p-1 rounded-[9px] border border-[var(--border-hairline)] text-[13.5px]"
-          >
-            {[
-              { id: 'workflow', label: 'How it works' },
-              { id: 'glossary', label: 'Glossary' },
-              { id: 'modes', label: 'Offline vs AI Mode' },
-            ].map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={tab === item.id}
-                onClick={() => setTab(item.id)}
-                className={`px-3.5 py-1.5 rounded-[7px] font-medium transition-colors whitespace-nowrap ${
-                  tab === item.id
-                    ? 'bg-[var(--cta-bg)] text-[var(--cta-ink)] font-semibold shadow-card'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
+          <SlidingTabs
+            tabs={GUIDE_TABS}
+            value={tab}
+            onChange={handleTabChange}
+            ariaLabel="Guide sections"
+            className="text-[13.5px]"
+            buttonClassName="px-3.5 py-1.5"
+          />
 
           <button
             type="button"
@@ -142,6 +139,7 @@ export default function GuideModal({ isOpen, onClose, onOpenKeys }) {
 
         {/* Spacious Landscape Body */}
         <div className="flex-1 overflow-y-auto p-6">
+          <div key={tab} className={tabDir >= 0 ? 'slide-from-right' : 'slide-from-left'}>
           {tab === 'workflow' && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {WORKFLOW_STEPS.map((step) => (
@@ -235,6 +233,7 @@ export default function GuideModal({ isOpen, onClose, onOpenKeys }) {
               )}
             </div>
           )}
+          </div>
         </div>
 
         {/* Compact Footer */}

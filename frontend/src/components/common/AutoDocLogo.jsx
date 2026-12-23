@@ -3,14 +3,14 @@ import React from 'react';
 export function AutoDocLogo({ size = 26, showWordmark = true, prominent = false, className = '' }) {
   const iconSize = prominent ? Math.max(size, 34) : size;
   return (
-    <div className={`inline-flex items-center gap-3 select-none ${className}`}>
+    <div className={`group inline-flex items-center gap-3 select-none flex-shrink-0 ${className}`}>
       <svg
         width={iconSize}
         height={iconSize}
         viewBox="0 0 28 28"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
-        className="flex-shrink-0"
+        className="logo-mark flex-shrink-0"
         aria-hidden="true"
       >
         <rect x="1" y="1" width="26" height="26" rx="7.5" fill="var(--accent)" />

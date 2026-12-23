@@ -15,8 +15,17 @@ import {
 import AutoDocLogo from '../common/AutoDocLogo';
 import { useTheme } from '../../context/ThemeContext';
 import { Button, Card, Badge } from '../ui/primitives';
+import SlidingTabs from '../ui/SlidingTabs';
 
 const GuideModal = lazy(() => import('../common/GuideModal'));
+
+const SHOWCASE_TABS = [
+  { id: 'arch', label: 'Architecture' },
+  { id: 'diff', label: 'Bugs & Diff' },
+  { id: 'tests', label: 'JUnit 5' },
+  { id: 'ai', label: 'AI & PR' },
+];
+const PILL_DELAYS = [155, 195, 225, 250];
 
 const SAMPLE_REPOS = [
   { label: 'junit-team/junit5-samples', url: 'https://github.com/junit-team/junit5-samples' },
@@ -61,10 +70,18 @@ export default function LandingPage({
   const [selectedPrompt, setSelectedPrompt] = useState('');
   const [ctaPulseKey, setCtaPulseKey] = useState(0);
   const [previewTab, setPreviewTab] = useState('diff'); // 'arch' | 'diff' | 'tests' | 'ai'
+  const [tabDir, setTabDir] = useState(1);
   const [guideOpen, setGuideOpen] = useState(false);
   const [error, setError] = useState(null);
 
   const inputRef = useRef(null);
+
+  const handlePreviewTabChange = (nextTab) => {
+    const oldIdx = SHOWCASE_TABS.findIndex((t) => t.id === previewTab);
+    const nextIdx = SHOWCASE_TABS.findIndex((t) => t.id === nextTab);
+    setTabDir(nextIdx >= oldIdx ? 1 : -1);
+    setPreviewTab(nextTab);
+  };
 
   const stageRepoUrl = (url, label) => {
     setError(null);
@@ -131,11 +148,14 @@ export default function LandingPage({
               aria-label={isDark ? 'Switch to Light mode' : 'Switch to Dark mode'}
             >
               {isDark ? (
-                <Sun className="w-4 h-4 text-[var(--accent-ink)]" strokeWidth={1.75} />
+                <Sun key="sun" className="theme-spin w-4 h-4 text-[var(--accent-ink)]" strokeWidth={1.75} />
               ) : (
-                <Moon className="w-4 h-4 text-[var(--accent)]" strokeWidth={1.75} />
+                <Moon key="moon" className="theme-spin w-4 h-4 text-[var(--accent)]" strokeWidth={1.75} />
               )}
-              <span className="hidden sm:inline">{isDark ? 'Light' : 'Dark'}</span>
+              <span className="hidden sm:inline-grid stable-label">
+                <span className={isDark ? '' : 'invisible'}>Light</span>
+                <span className={!isDark ? '' : 'invisible'}>Dark</span>
+              </span>
             </Button>
 
             <Button
@@ -158,14 +178,20 @@ export default function LandingPage({
       {/* Full-Screen 2-Column Asymmetric Split */}
       <main className="flex-1 flex items-center">
         <div className="max-w-[1440px] w-full mx-auto px-6 md:px-10 py-10 lg:py-14 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-center">
-          {/* Left Column: High-Focus Action & Complete Description */}
-          <div className="lg:col-span-6 min-w-0 space-y-7 panel-enter">
+          {/* Left column: hero copy and repository input */}
+          <div className="lg:col-span-6 min-w-0 space-y-6">
             <div className="space-y-4">
-              <h1 className="text-[42px] sm:text-[54px] leading-[1.06] tracking-[-0.035em] font-bold text-[var(--text-primary)]">
+              <h1
+                className="hero-lead text-[38px] sm:text-[54px] leading-[1.06] tracking-[-0.035em] font-bold text-[var(--text-primary)]"
+                style={{ '--delay': '0ms' }}
+              >
                 Investigate Java repos{' '}
                 <span className="text-[var(--accent)]">from map to PR</span>
               </h1>
-              <p className="text-[17.5px] leading-[1.6] text-[var(--text-secondary)] max-w-[50ch]">
+              <p
+                className="hero-support text-[17px] sm:text-[17.5px] leading-[1.6] text-[var(--text-secondary)] max-w-[50ch]"
+                style={{ '--delay': '65ms' }}
+              >
                 Paste any public GitHub repository to{' '}
                 <strong className="text-[var(--text-primary)] font-semibold">map classes and dependency graphs</strong>,
                 browse its{' '}
@@ -176,10 +202,10 @@ export default function LandingPage({
               </p>
             </div>
 
-            {/* Primary Action Form */}
-            <form onSubmit={handleSubmit} className="space-y-3">
+            {/* Primary Action Form + Zero-CLS Reserved Status Slot */}
+            <form onSubmit={handleSubmit} className="hero-support space-y-2.5" style={{ '--delay': '115ms' }}>
               <div className="flex flex-col sm:flex-row gap-3">
-                <div className="relative flex-1">
+                <div className="relative flex-1 min-w-0">
                   <Github
                     className="w-4 h-4 text-[var(--accent)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
                     strokeWidth={1.75}
@@ -207,37 +233,42 @@ export default function LandingPage({
                   variant="primary"
                   size="lg"
                   disabled={loading}
-                  className={selectedPrompt ? 'cta-pulse' : ''}
+                  className={`group flex-shrink-0 ${selectedPrompt ? 'cta-pulse' : ''}`}
                 >
                   <span>Investigate</span>
-                  <ArrowRight className="w-4 h-4" strokeWidth={2} />
+                  <ArrowRight className="w-4 h-4 chevron-spring group-hover:translate-x-0.5" strokeWidth={2} />
                 </Button>
               </div>
 
-              {selectedPrompt && !error && (
-                <p className="step-reveal text-[14px] font-medium text-[var(--accent-ink)] flex items-center gap-2">
-                  <ArrowRight className="w-4 h-4 flex-shrink-0" strokeWidth={2} />
-                  <span>{selectedPrompt}</span>
-                </p>
-              )}
-
-              {error && <p className="text-[14px] font-medium text-[var(--negative-ink)]">{error}</p>}
+              <div className="min-h-[24px] flex items-center" aria-live="polite">
+                {error ? (
+                  <p role="alert" className="step-reveal text-[14px] font-medium text-[var(--negative-ink)]">
+                    {error}
+                  </p>
+                ) : selectedPrompt ? (
+                  <p className="step-reveal text-[14px] font-medium text-[var(--accent-ink)] flex items-center gap-2">
+                    <ArrowRight className="w-4 h-4 flex-shrink-0" strokeWidth={2} />
+                    <span>{selectedPrompt}</span>
+                  </p>
+                ) : null}
+              </div>
             </form>
 
-            {/* Real Public GitHub Repositories Picker (Click-to-Fill, Never Auto-Launches) */}
-            <div className="space-y-3 pt-1">
-              <div className="text-[14px] font-medium text-[var(--text-secondary)]">
+            {/* Sample GitHub Repositories Picker */}
+            <div className="space-y-3">
+              <div className="hero-support text-[14px] font-medium text-[var(--text-secondary)]" style={{ '--delay': '145ms' }}>
                 Pick a real GitHub repository to load into the search bar
               </div>
               <div className="flex flex-wrap items-center gap-2.5">
-                {SAMPLE_REPOS.map((sample) => {
+                {SAMPLE_REPOS.map((sample, idx) => {
                   const isLoaded = repoUrl === sample.url;
                   return (
                     <button
                       key={sample.label}
                       type="button"
+                      style={{ '--delay': `${PILL_DELAYS[idx] ?? 250}ms` }}
                       onClick={() => stageRepoUrl(sample.url, sample.label)}
-                      className={`pressable h-9 px-3.5 rounded-[9px] text-[13px] font-mono border inline-flex items-center gap-2 transition-colors ${
+                      className={`pill-pop pressable h-9 px-3.5 rounded-[9px] text-[13px] font-mono border inline-flex items-center gap-2 ${
                         isLoaded
                           ? 'bg-[var(--cta-bg)] text-[var(--cta-ink)] border-[var(--cta-bg)] font-semibold shadow-card'
                           : 'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-strong)] hover:border-[var(--accent)] hover:text-[var(--accent-ink)]'
@@ -252,44 +283,29 @@ export default function LandingPage({
           </div>
 
           {/* Right Column: Interactive 4-Tab Capability Showcase */}
-          <div className="lg:col-span-6 min-w-0 panel-enter">
+          <div className="lg:col-span-6 min-w-0 hero-lead" style={{ '--delay': '90ms' }}>
             <Card className="overflow-hidden border-[var(--border-strong)] shadow-float">
               <div className="px-4 py-2.5 bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2 text-[13px] font-mono text-[var(--text-secondary)] truncate">
+                <div className="flex items-center gap-2 text-[13px] font-mono text-[var(--text-secondary)] truncate min-w-0">
                   <span className="text-[var(--text-primary)] font-semibold">google/gson</span>
                   <span className="text-[var(--text-muted)]">/</span>
                   <span className="text-[var(--accent-ink)]">auto-investigator</span>
                 </div>
 
-                <div
-                  role="tablist"
-                  aria-label="Product capability previews"
-                  className="inline-flex flex-shrink-0 bg-[var(--bg-canvas)] p-0.5 rounded-[8px] border border-[var(--border-hairline)] text-[12.5px]"
-                >
-                  {[
-                    { id: 'arch', label: 'Architecture' },
-                    { id: 'diff', label: 'Bugs & Diff' },
-                    { id: 'tests', label: 'JUnit 5' },
-                    { id: 'ai', label: 'AI & PR' },
-                  ].map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={previewTab === tab.id}
-                      onClick={() => setPreviewTab(tab.id)}
-                      className={`whitespace-nowrap px-2.5 py-1 rounded-[6px] font-medium transition-colors ${
-                        previewTab === tab.id
-                          ? 'bg-[var(--cta-bg)] text-[var(--cta-ink)] shadow-card'
-                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
-                </div>
+                <SlidingTabs
+                  tabs={SHOWCASE_TABS}
+                  value={previewTab}
+                  onChange={handlePreviewTabChange}
+                  ariaLabel="Product capability previews"
+                  className="text-[12.5px] p-0.5 rounded-[8px]"
+                  buttonClassName="px-2.5 py-1 rounded-[6px]"
+                />
               </div>
 
+              <div
+                key={previewTab}
+                className={tabDir >= 0 ? 'slide-from-right' : 'slide-from-left'}
+              >
               {previewTab === 'arch' && (
                 <div className="p-5 bg-[var(--bg-surface)] space-y-3.5 h-[310px] overflow-y-auto">
                   <div className="text-[13.5px] text-[var(--text-secondary)]">
@@ -389,6 +405,7 @@ export default function LandingPage({
                   </div>
                 </div>
               )}
+              </div>
 
               <div className="px-4 py-3 bg-[var(--bg-subtle)] border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3 text-[13.5px]">
                 <div className="flex items-center gap-2">

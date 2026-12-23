@@ -3,7 +3,7 @@ import { Check, AlertCircle, Sun, Moon, Sparkles, Activity } from 'lucide-react'
 import AutoDocLogo from '../common/AutoDocLogo';
 import QueuedThinkingOrb from '../common/QueuedThinkingOrb';
 import { useTheme } from '../../context/ThemeContext';
-import { Button, Card, Badge } from '../ui/primitives';
+import { Button, Card, Badge, plural } from '../ui/primitives';
 
 function formatElapsed(sec) {
   const m = Math.floor(sec / 60);
@@ -211,7 +211,11 @@ export default function LiveProgress({
             title={isDark ? 'Switch to Light mode' : 'Switch to Dark mode'}
             aria-label="Toggle theme"
           >
-            {isDark ? <Sun className="w-4 h-4 text-[var(--accent-ink)]" /> : <Moon className="w-4 h-4 text-[var(--accent)]" />}
+            {isDark ? (
+              <Sun key="sun" className="theme-spin w-4 h-4 text-[var(--accent-ink)]" />
+            ) : (
+              <Moon key="moon" className="theme-spin w-4 h-4 text-[var(--accent)]" />
+            )}
           </Button>
           <Button variant="secondary" size="sm" onClick={onRetry}>
             Cancel
@@ -278,20 +282,36 @@ export default function LiveProgress({
                 </div>
               </div>
 
-              {sinceLastEventSec >= 8 && !readyToOpen && (
-                <div className="step-reveal px-4 py-3 rounded-[10px] bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center gap-3 text-[13.5px] text-[var(--text-secondary)]">
-                  <Activity className="w-4 h-4 text-[var(--accent)] flex-shrink-0" strokeWidth={2} />
-                  <span className="flex-1">
-                    <strong className="text-[var(--accent-ink)] font-semibold">Still running in background</strong> —{' '}
-                    {hasGemini
-                      ? 'waiting on Gemini to synthesize findings across the inspected files.'
-                      : 'finishing repository scan and JUnit verification.'}
-                  </span>
-                  <span className="font-mono text-[12px] text-[var(--accent-ink)] tabular flex-shrink-0">
-                    {sinceLastEventSec}s
-                  </span>
-                </div>
-              )}
+              {/* Reserved-height live heartbeat slot (zero CLS at t=8s) */}
+              <div
+                className={`h-[46px] px-4 rounded-[10px] border flex items-center gap-3 text-[13.5px] transition-colors duration-200 ${
+                  sinceLastEventSec >= 8 && !readyToOpen
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--text-secondary)]'
+                    : 'bg-[var(--bg-subtle)] border-[var(--border-hairline)] text-[var(--text-muted)]'
+                }`}
+              >
+                <Activity
+                  className={`w-4 h-4 flex-shrink-0 ${
+                    sinceLastEventSec >= 8 && !readyToOpen ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
+                  }`}
+                  strokeWidth={2}
+                />
+                <span className="flex-1 min-w-0 truncate">
+                  {sinceLastEventSec >= 8 && !readyToOpen ? (
+                    <>
+                      <strong className="text-[var(--accent-ink)] font-semibold">Still running in background</strong> —{' '}
+                      {hasGemini
+                        ? 'waiting on Gemini to synthesize findings across inspected files.'
+                        : 'finishing repository scan and JUnit verification.'}
+                    </>
+                  ) : (
+                    'Live SSE pipeline stream connected — updates appear below as each step finishes.'
+                  )}
+                </span>
+                <span className="font-mono text-[12px] text-[var(--accent-ink)] tabular flex-shrink-0">
+                  {sinceLastEventSec >= 8 && !readyToOpen ? `${sinceLastEventSec}s` : 'Live'}
+                </span>
+              </div>
 
               {/* Bold Blue Progress Bar (GPU-composited scaleX, zero layout thrash) */}
               <div className="h-2 w-full bg-[var(--bg-subtle)] rounded-full overflow-hidden">
@@ -307,20 +327,20 @@ export default function LiveProgress({
                   const isDone = status === 'COMPLETED' || currentIdx > idx;
                   const isActive = currentIdx === idx && status !== 'COMPLETED';
                   return (
-                    <div key={st.key} className="flex flex-col items-center gap-2 text-center">
+                    <div key={st.key} className="flex flex-col items-center gap-2 text-center min-w-0">
                       <div
                         className={`w-8 h-8 rounded-full flex items-center justify-center text-[13px] font-mono border transition-colors duration-200 ${
                           isDone
-                            ? 'bg-[var(--cta-bg)] text-[var(--cta-ink)] border-[var(--cta-bg)] font-semibold'
+                            ? 'milestone-done bg-[var(--cta-bg)] text-[var(--cta-ink)] border-[var(--cta-bg)] font-semibold'
                             : isActive
                             ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)] border-[var(--accent)] font-semibold'
                             : 'bg-[var(--bg-surface)] text-[var(--text-muted)] border-[var(--border-strong)]'
                         }`}
                       >
-                        {isDone ? <Check className="w-4 h-4" strokeWidth={2.25} /> : idx + 1}
+                        {isDone ? <Check className="check-pop w-4 h-4" strokeWidth={2.25} /> : idx + 1}
                       </div>
                       <span
-                        className={`text-[13px] ${
+                        className={`text-[12.5px] sm:text-[13px] truncate max-w-full ${
                           isActive
                             ? 'text-[var(--accent-ink)] font-semibold'
                             : isDone
@@ -340,7 +360,7 @@ export default function LiveProgress({
                 <div className="flex items-center justify-between text-[13px] font-mono text-[var(--text-muted)] pb-2.5 mb-2.5 border-b border-[var(--border-hairline)]">
                   <span className="font-semibold text-[var(--text-primary)]">Live activity</span>
                   <span className="tabular text-[var(--accent-ink)] font-medium">
-                    {visibleSteps.length} events
+                    {plural(visibleSteps.length, 'event')}
                   </span>
                 </div>
                 <div
@@ -353,7 +373,7 @@ export default function LiveProgress({
                     visibleSteps.map((item) => (
                       <div
                         key={item.id}
-                        className="step-reveal flex items-start gap-2.5 text-[var(--text-secondary)]"
+                        className="step-reveal flex items-start gap-2.5 text-[var(--text-secondary)] min-w-0"
                       >
                         <span className="text-[var(--accent)] font-semibold flex-shrink-0 tabular">
                           {item.kind === 'tool' ? `#${item.step}` : '▸'}
@@ -363,7 +383,9 @@ export default function LiveProgress({
                             {item.tool}
                           </span>
                         )}
-                        <span className="truncate flex-1">{item.title}</span>
+                        <span title={item.title} className="truncate flex-1 min-w-0">
+                          {item.title}
+                        </span>
                         {item.durationMs !== undefined && (
                           <span className="text-[var(--text-muted)] flex-shrink-0 tabular">
                             {item.durationMs}ms

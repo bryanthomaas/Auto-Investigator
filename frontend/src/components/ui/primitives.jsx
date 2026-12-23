@@ -66,7 +66,7 @@ export function Badge({ tone = 'neutral', className, children }) {
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[12.5px] leading-5 font-mono font-medium border rounded-[6px]',
+        'inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[12.5px] leading-5 font-mono font-medium border rounded-[6px] whitespace-nowrap flex-shrink-0',
         BADGE_TONES[tone],
         className
       )}
@@ -80,7 +80,7 @@ export function Keycap({ children, className }) {
   return (
     <kbd
       className={cn(
-        'inline-flex items-center justify-center min-w-[22px] h-5 px-1.5 text-[11.5px] font-mono text-[var(--text-muted)] bg-[var(--bg-subtle)] border border-[var(--border-strong)] rounded-[4px]',
+        'inline-flex items-center justify-center min-w-[22px] h-5 px-1.5 text-[11.5px] font-mono text-[var(--text-muted)] bg-[var(--bg-subtle)] border border-[var(--border-strong)] rounded-[4px] flex-shrink-0',
         className
       )}
     >
@@ -92,21 +92,27 @@ export function Keycap({ children, className }) {
 export function PageHeader({ title, repoName, meta, actions }) {
   return (
     <div className="flex flex-wrap items-end justify-between gap-4 pb-6 mb-6 border-b border-[var(--border-hairline)]">
-      <div className="space-y-1.5">
-        <h1 className="text-[34px] leading-[1.12] tracking-[-0.028em] font-semibold text-[var(--text-primary)]">
+      <div className="space-y-1.5 min-w-0 flex-1">
+        <h1 className="text-[28px] sm:text-[34px] leading-[1.12] tracking-[-0.028em] font-semibold text-[var(--text-primary)] break-words">
           {title}
         </h1>
         {(repoName || meta) && (
-          <div className="flex flex-wrap items-center gap-2.5 text-[15px] text-[var(--text-secondary)]">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[14.5px] sm:text-[15px] text-[var(--text-secondary)] min-w-0">
             {repoName && (
-              <span className="font-mono text-[var(--accent-ink)] font-semibold">{repoName}</span>
+              <span className="font-mono text-[var(--accent-ink)] font-semibold [overflow-wrap:anywhere]">
+                {repoName}
+              </span>
             )}
             {repoName && meta && <span className="text-[var(--text-muted)]">·</span>}
-            {meta && <span>{meta}</span>}
+            {meta && <span className="[overflow-wrap:anywhere]">{meta}</span>}
           </div>
         )}
       </div>
-      {actions && <div className="flex items-center gap-2.5">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-2.5 flex-shrink-0">{actions}</div>}
     </div>
   );
+}
+
+export function plural(count, singular, pluralForm = `${singular}s`) {
+  return `${count} ${count === 1 ? singular : pluralForm}`;
 }

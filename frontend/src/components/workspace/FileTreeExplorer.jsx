@@ -2,7 +2,6 @@ import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
 import {
   Check,
-  ChevronDown,
   ChevronRight,
   Copy,
   FileCode2,
@@ -159,15 +158,16 @@ export default function FileTreeExplorer({ jobId, fileTree = [], globalSearch = 
             <button
               type="button"
               aria-expanded={isOpen}
+              title={node.path}
               onClick={() => toggleDir(node.path)}
               style={{ paddingLeft: `${depth * 16 + 12}px` }}
               className="w-full py-2 pr-3 flex items-center gap-2 text-left text-[14.5px] font-mono text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] rounded-[7px] transition-colors"
             >
-              {isOpen ? (
-                <ChevronDown className="w-4 h-4 text-[var(--text-muted)] flex-shrink-0" />
-              ) : (
-                <ChevronRight className="w-4 h-4 text-[var(--text-muted)] flex-shrink-0" />
-              )}
+              <ChevronRight
+                className={`chevron-spring w-4 h-4 text-[var(--text-muted)] flex-shrink-0 ${
+                  isOpen ? 'rotate-90 text-[var(--accent)]' : ''
+                }`}
+              />
               {isOpen ? (
                 <FolderOpen className="w-[18px] h-[18px] text-[var(--accent)] flex-shrink-0" strokeWidth={1.75} />
               ) : (
@@ -185,6 +185,7 @@ export default function FileTreeExplorer({ jobId, fileTree = [], globalSearch = 
         <button
           key={node.path}
           type="button"
+          title={node.path}
           onClick={() => openFile(node.path)}
           style={{ paddingLeft: `${depth * 16 + 30}px` }}
           className={`w-full py-2 pr-3 flex items-center gap-2.5 text-left text-[14px] font-mono rounded-[7px] transition-colors ${
@@ -276,8 +277,15 @@ export default function FileTreeExplorer({ jobId, fileTree = [], globalSearch = 
                   setTimeout(() => setCopied(false), 1800);
                 }}
               >
-                {copied ? <Check className="w-4 h-4 text-[var(--positive)]" /> : <Copy className="w-4 h-4" />}
-                <span>{copied ? 'Copied' : 'Copy'}</span>
+                {copied ? (
+                  <Check key="check" className="check-pop w-4 h-4 text-[var(--positive)]" />
+                ) : (
+                  <Copy className="w-4 h-4" />
+                )}
+                <span className="stable-label">
+                  <span className={!copied ? '' : 'invisible'}>Copy</span>
+                  <span className={copied ? '' : 'invisible'}>Copied</span>
+                </span>
               </Button>
             </div>
           )}

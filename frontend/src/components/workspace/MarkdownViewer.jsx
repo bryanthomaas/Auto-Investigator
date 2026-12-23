@@ -30,9 +30,20 @@ function CodeBlock({ inline, className, children, ...props }) {
     <div className="my-4 rounded-[10px] overflow-hidden border border-[var(--border-strong)] bg-[var(--bg-canvas)]">
       <div className="flex items-center justify-between px-4 py-2 bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)] text-[12.5px] text-[var(--text-secondary)] font-mono">
         <span>{match ? match[1] : 'code'}</span>
-        <button onClick={handleCopy} className="inline-flex items-center gap-1 hover:text-[var(--text-primary)]">
-          {copied ? <Check className="w-3.5 h-3.5 text-[var(--positive)]" /> : <Copy className="w-3.5 h-3.5" />}
-          <span>{copied ? 'Copied' : 'Copy'}</span>
+        <button
+          type="button"
+          onClick={handleCopy}
+          className="pressable inline-flex items-center gap-1 hover:text-[var(--text-primary)]"
+        >
+          {copied ? (
+            <Check key="check" className="check-pop w-3.5 h-3.5 text-[var(--positive)]" />
+          ) : (
+            <Copy className="w-3.5 h-3.5" />
+          )}
+          <span className="stable-label">
+            <span className={!copied ? '' : 'invisible'}>Copy</span>
+            <span className={copied ? '' : 'invisible'}>Copied</span>
+          </span>
         </button>
       </div>
       <pre className="p-4 overflow-x-auto text-[13.5px] font-mono text-[var(--text-primary)] leading-relaxed">

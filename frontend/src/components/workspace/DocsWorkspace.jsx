@@ -5,7 +5,8 @@ import DocsSidebar from './DocsSidebar';
 import MarkdownViewer from './MarkdownViewer';
 import QueuedThinkingOrb from '../common/QueuedThinkingOrb';
 import { useToast } from '../../context/ToastContext';
-import { Button, Card, Badge, PageHeader } from '../ui/primitives';
+import { Button, Card, Badge, PageHeader, plural } from '../ui/primitives';
+import SlidingTabs from '../ui/SlidingTabs';
 
 const MermaidViewer = lazy(() => import('./MermaidViewer'));
 const AskCodebaseDrawer = lazy(() => import('./AskCodebaseDrawer'));
@@ -24,7 +25,6 @@ import {
   ArrowUpRight,
   Check,
   CheckCircle2,
-  ChevronDown,
   ChevronRight,
   Copy,
   ExternalLink,
@@ -513,7 +513,7 @@ export default function DocsWorkspace({
         onReset={onReset}
       />
 
-      <div className="flex-1 flex overflow-hidden">
+      <div className="flex-1 flex flex-col md:flex-row overflow-hidden">
         <DocsSidebar activeSection={activeSection} onSelectSection={setActiveSection} report={report} />
 
         <main
@@ -568,24 +568,29 @@ export default function DocsWorkspace({
                   } lines${perfMeta}`}
                 />
 
-                {/* 4 Interactive KPI Cards */}
+                {/* 4 Interactive KPI Cards with non-uniform wave entrance & hover lift */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                   <button
+                    type="button"
+                    style={{ '--delay': '0ms' }}
                     onClick={() => setActiveSection('classes')}
-                    className="pressable text-left bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] rounded-[12px] p-5 shadow-card"
+                    className="kpi-enter card-lift group text-left bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] rounded-[12px] p-5 shadow-card min-w-0"
                   >
                     <div className="text-[14px] font-medium text-[var(--text-secondary)]">Java classes</div>
                     <div className="text-[34px] leading-none font-bold text-[var(--text-primary)] mt-2.5 tabular">
                       {classes.length}
                     </div>
-                    <div className="text-[13px] font-mono text-[var(--accent-ink)] font-medium mt-2.5 tabular">
-                      {depEdges.length} dependency edges →
+                    <div className="text-[13px] font-mono text-[var(--accent-ink)] font-medium mt-2.5 tabular inline-flex items-center gap-1">
+                      <span>{plural(depEdges.length, 'dependency edge')}</span>
+                      <span className="chevron-spring group-hover:translate-x-1">→</span>
                     </div>
                   </button>
 
                   <button
+                    type="button"
+                    style={{ '--delay': '45ms' }}
                     onClick={() => setActiveSection('bugs')}
-                    className="pressable text-left bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] rounded-[12px] p-5 shadow-card"
+                    className="kpi-enter card-lift group text-left bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] rounded-[12px] p-5 shadow-card min-w-0"
                   >
                     <div className="text-[14px] font-medium text-[var(--text-secondary)]">Verified bugs</div>
                     <div className="text-[34px] leading-none font-bold text-[var(--text-primary)] mt-2.5 tabular">
@@ -593,14 +598,16 @@ export default function DocsWorkspace({
                     </div>
                     <div className="text-[13px] font-mono text-[var(--text-muted)] mt-2.5 tabular">
                       {totalStaticHints > 0
-                        ? `+ ${totalStaticHints} offline static hint${totalStaticHints === 1 ? '' : 's'}`
+                        ? `+ ${plural(totalStaticHints, 'offline static hint')}`
                         : 'Grounded with file & line'}
                     </div>
                   </button>
 
                   <button
+                    type="button"
+                    style={{ '--delay': '80ms' }}
                     onClick={() => setActiveSection('tests')}
-                    className="pressable text-left bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] rounded-[12px] p-5 shadow-card"
+                    className="kpi-enter card-lift group text-left bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] rounded-[12px] p-5 shadow-card min-w-0"
                   >
                     <div className="text-[14px] font-medium text-[var(--text-secondary)]">JUnit 5 verification</div>
                     <div className="text-[34px] leading-none font-bold text-[var(--text-primary)] mt-2.5 tabular">
@@ -620,27 +627,32 @@ export default function DocsWorkspace({
                       }`}
                     >
                       {hasMissingExternalDeps
-                        ? `${latestRun.missing_dependencies.length} build requirements`
+                        ? plural(latestRun.missing_dependencies.length, 'build requirement')
                         : firstFailingRun && verifiedPass
-                        ? `Resolved ${firstFailingRun.failed + firstFailingRun.errors} failing tests`
+                        ? `Resolved ${plural(firstFailingRun.failed + firstFailingRun.errors, 'failing test')}`
                         : latestRun?.runner || 'No Java tests'}
                     </div>
                   </button>
 
                   <button
+                    type="button"
+                    style={{ '--delay': '105ms' }}
                     onClick={() => setActiveSection('changes')}
-                    className="pressable text-left bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] rounded-[12px] p-5 shadow-card"
+                    className="kpi-enter card-lift group text-left bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] rounded-[12px] p-5 shadow-card min-w-0"
                   >
                     <div className="text-[14px] font-medium text-[var(--text-secondary)]">Proposed changes</div>
                     <div className="text-[34px] leading-none font-bold text-[var(--text-primary)] mt-2.5 tabular">
                       {proposedChanges.length}
                     </div>
-                    <div className="text-[13px] font-mono text-[var(--accent-ink)] font-semibold mt-2.5">
-                      {report?.pull_request
-                        ? `PR #${report.pull_request.pr_number} open →`
-                        : verifiedPass
-                        ? 'Verified by JUnit 5 →'
-                        : 'Inspect diff & PR →'}
+                    <div className="text-[13px] font-mono text-[var(--accent-ink)] font-semibold mt-2.5 inline-flex items-center gap-1">
+                      <span>
+                        {report?.pull_request
+                          ? `PR #${report.pull_request.pr_number} open`
+                          : verifiedPass
+                          ? 'Verified by JUnit 5'
+                          : 'Inspect diff & PR'}
+                      </span>
+                      <span className="chevron-spring group-hover:translate-x-1">→</span>
                     </div>
                   </button>
                 </div>
@@ -720,32 +732,18 @@ export default function DocsWorkspace({
                         </span>
                       </div>
 
-                      <div
-                        role="tablist"
-                        aria-label="Filter Java classes by scope"
-                        className="flex items-center gap-1 bg-[var(--bg-canvas)] p-1 rounded-[8px] border border-[var(--border-hairline)] text-[13px]"
-                      >
-                        {[
+                      <SlidingTabs
+                        fullWidth
+                        tabs={[
                           { id: 'all', label: `All (${classes.length})` },
                           { id: 'production', label: `Prod (${classes.filter((c) => !c.is_test).length})` },
                           { id: 'test', label: `Tests (${classes.filter((c) => c.is_test).length})` },
-                        ].map((tab) => (
-                          <button
-                            key={tab.id}
-                            type="button"
-                            role="tab"
-                            aria-selected={classScope === tab.id}
-                            onClick={() => setClassScope(tab.id)}
-                            className={`flex-1 whitespace-nowrap py-1.5 px-2 rounded-[6px] font-medium transition-colors ${
-                              classScope === tab.id
-                                ? 'bg-[var(--cta-bg)] text-[var(--cta-ink)] font-semibold shadow-card'
-                                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                            }`}
-                          >
-                            {tab.label}
-                          </button>
-                        ))}
-                      </div>
+                        ]}
+                        value={classScope}
+                        onChange={setClassScope}
+                        ariaLabel="Filter Java classes by scope"
+                        className="text-[13px]"
+                      />
 
                       <div className="relative">
                         <Search
@@ -774,6 +772,7 @@ export default function DocsWorkspace({
                               else classRowRefs.current.delete(cls.file_path);
                             }}
                             type="button"
+                            title={cls.full_name || cls.file_path}
                             onClick={() => {
                               setGraphViewMode('auto');
                               setSelectedClassKey(cls.file_path);
@@ -825,7 +824,7 @@ export default function DocsWorkspace({
                           <Badge tone={selectedClass.is_test ? 'neutral' : 'accent'}>
                             {selectedClass.is_test ? 'test class' : selectedClass.kind}
                           </Badge>
-                          <h2 className="text-[24px] font-mono font-semibold text-[var(--text-primary)]">
+                          <h2 className="text-[22px] sm:text-[24px] font-mono font-semibold text-[var(--text-primary)] break-words [overflow-wrap:anywhere]">
                             {selectedClass.name}
                           </h2>
                           <span className="ml-auto text-[13px] font-mono text-[var(--text-muted)] tabular">
@@ -958,16 +957,16 @@ export default function DocsWorkspace({
                                     }`}
                                   >
                                     <div className="flex flex-wrap items-center gap-2.5 min-w-0 font-mono text-[13.5px]">
-                                      {isOpen ? (
-                                        <ChevronDown className="w-4 h-4 text-[var(--accent)] flex-shrink-0" />
-                                      ) : (
-                                        <ChevronRight className="w-4 h-4 text-[var(--text-muted)] flex-shrink-0" />
-                                      )}
+                                      <ChevronRight
+                                        className={`chevron-spring w-4 h-4 flex-shrink-0 ${
+                                          isOpen ? 'rotate-90 text-[var(--accent)]' : 'text-[var(--text-muted)]'
+                                        }`}
+                                      />
                                       <Badge tone={VISIBILITY_TONES[m.visibility] || 'neutral'}>
                                         {m.visibility || 'package'}
                                       </Badge>
                                       <span className="text-[var(--accent-ink)] font-medium">{parsed.ret}</span>
-                                      <span className="text-[var(--text-primary)] font-semibold break-words">
+                                      <span className="text-[var(--text-primary)] font-semibold [overflow-wrap:anywhere]">
                                         {parsed.name}
                                         <span className="text-[var(--text-secondary)] font-normal">
                                           {parsed.params}
@@ -1063,11 +1062,14 @@ export default function DocsWorkspace({
                                                   }}
                                                 >
                                                   {copiedMethodTest === mKey ? (
-                                                    <Check className="w-3.5 h-3.5 text-[var(--positive)]" />
+                                                    <Check key="check" className="check-pop w-3.5 h-3.5 text-[var(--positive)]" />
                                                   ) : (
                                                     <Copy className="w-3.5 h-3.5" />
                                                   )}
-                                                  <span>{copiedMethodTest === mKey ? 'Copied' : 'Copy JUnit'}</span>
+                                                  <span className="stable-label">
+                                                    <span className={copiedMethodTest !== mKey ? '' : 'invisible'}>Copy JUnit</span>
+                                                    <span className={copiedMethodTest === mKey ? '' : 'invisible'}>Copied</span>
+                                                  </span>
                                                 </Button>
                                               </div>
                                               <pre className="p-3.5 rounded-[8px] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] overflow-x-auto font-mono text-[12.5px] text-[var(--text-primary)] leading-[1.6]">
@@ -1154,11 +1156,11 @@ export default function DocsWorkspace({
                                       }
                                       className="p-1 rounded-[6px] hover:bg-[var(--bg-surface)] inline-flex items-center justify-center"
                                     >
-                                      {isOpen ? (
-                                        <ChevronDown className="w-4 h-4 text-[var(--accent)]" />
-                                      ) : (
-                                        <ChevronRight className="w-4 h-4" />
-                                      )}
+                                      <ChevronRight
+                                        className={`chevron-spring w-4 h-4 ${
+                                          isOpen ? 'rotate-90 text-[var(--accent)]' : ''
+                                        }`}
+                                      />
                                     </button>
                                   </td>
                                   <td
@@ -1262,7 +1264,7 @@ export default function DocsWorkspace({
                 <PageHeader
                   title="Bugs & Static Hints"
                   repoName={repoDisplay}
-                  meta={`${verifiedBugs.length} verified bug(s) · ${staticHints.length} static code smell hint(s)`}
+                  meta={`${plural(verifiedBugs.length, 'verified bug')} · ${plural(staticHints.length, 'static code smell hint')}`}
                 />
 
                 {/* Tier 1: Test-Verified & AI-Confirmed Bugs */}
@@ -1381,7 +1383,7 @@ export default function DocsWorkspace({
                 <PageHeader
                   title="Tests & Execution"
                   repoName={repoDisplay}
-                  meta={`${testRuns.length} execution stage(s) · ${generatedTests.length} generated test file(s)`}
+                  meta={`${plural(testRuns.length, 'execution stage')} · ${plural(generatedTests.length, 'generated test file')}`}
                 />
 
                 <div className="space-y-4">
@@ -1511,11 +1513,14 @@ export default function DocsWorkspace({
                             }}
                           >
                             {copiedTest === tf.path ? (
-                              <Check className="w-4 h-4 text-[var(--positive)]" strokeWidth={2} />
+                              <Check key="check" className="check-pop w-4 h-4 text-[var(--positive)]" strokeWidth={2} />
                             ) : (
                               <Copy className="w-4 h-4" strokeWidth={1.75} />
                             )}
-                            <span>{copiedTest === tf.path ? 'Copied' : 'Copy test'}</span>
+                            <span className="stable-label">
+                              <span className={copiedTest !== tf.path ? '' : 'invisible'}>Copy test</span>
+                              <span className={copiedTest === tf.path ? '' : 'invisible'}>Copied</span>
+                            </span>
                           </Button>
                         </div>
                         <pre className="p-4 bg-[var(--bg-surface)] overflow-x-auto text-[13.5px] font-mono text-[var(--text-primary)] leading-[1.6] max-h-[460px]">
@@ -1534,7 +1539,7 @@ export default function DocsWorkspace({
                 <PageHeader
                   title="Changes & Pull Request"
                   repoName={repoDisplay}
-                  meta={`${proposedChanges.length} proposed file patch(es)`}
+                  meta={plural(proposedChanges.length, 'proposed file patch', 'proposed file patches')}
                   actions={
                     <div className="flex items-center gap-2">
                       {verifiedPass && (
@@ -1698,38 +1703,17 @@ export default function DocsWorkspace({
                               <label htmlFor="pr-description-input" className="text-[13.5px] font-semibold text-[var(--text-primary)]">
                                 Description
                               </label>
-                              <div
-                                role="tablist"
-                                aria-label="Pull request description mode"
-                                className="inline-flex bg-[var(--bg-subtle)] p-0.5 rounded-[8px] border border-[var(--border-hairline)] text-[12.5px]"
-                              >
-                                <button
-                                  type="button"
-                                  role="tab"
-                                  aria-selected={prTab === 'preview'}
-                                  onClick={() => setPrTab('preview')}
-                                  className={`px-3 py-1 rounded-[6px] font-medium transition-colors ${
-                                    prTab === 'preview'
-                                      ? 'bg-[var(--cta-bg)] text-[var(--cta-ink)] font-semibold shadow-card'
-                                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                                  }`}
-                                >
-                                  Preview
-                                </button>
-                                <button
-                                  type="button"
-                                  role="tab"
-                                  aria-selected={prTab === 'write'}
-                                  onClick={() => setPrTab('write')}
-                                  className={`px-3 py-1 rounded-[6px] font-medium transition-colors ${
-                                    prTab === 'write'
-                                      ? 'bg-[var(--cta-bg)] text-[var(--cta-ink)] font-semibold shadow-card'
-                                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                                  }`}
-                                >
-                                  Write
-                                </button>
-                              </div>
+                              <SlidingTabs
+                                tabs={[
+                                  { id: 'preview', label: 'Preview' },
+                                  { id: 'write', label: 'Write' },
+                                ]}
+                                value={prTab}
+                                onChange={setPrTab}
+                                ariaLabel="Pull request description mode"
+                                className="bg-[var(--bg-subtle)] p-0.5 rounded-[8px] text-[12.5px]"
+                                buttonClassName="px-3 py-1 rounded-[6px]"
+                              />
                             </div>
 
                             {prTab === 'preview' ? (
