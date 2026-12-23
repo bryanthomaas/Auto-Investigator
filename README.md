@@ -68,7 +68,9 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173` and click **Demo: Buggy Java Shop** to run the complete live pipeline (Java indexing -> 5 real JUnit 5 failures on OpenJDK -> verified patches -> 6/6 tests passing -> unified diff & PR preview) with zero setup, or paste any public GitHub Java repository URL.
+Open `http://localhost:5173` and pick one of the real public Java repositories (`junit-team/junit5-samples`, `google/gson`, `apache/commons-lang`, `google/guava`) — or paste any public GitHub Java repository URL — then click **Investigate**.
+
+> **Security default:** Cloned repository build wrappers (`mvnw` / `gradlew`) are disabled by default (`ALLOW_UNTRUSTED_WRAPPERS=false`), all test subprocesses run with a stripped environment (no API keys or tokens exposed), and committed symlinks are skipped during indexing. Set `ALLOW_UNTRUSTED_WRAPPERS=true` only inside an isolated container if you explicitly want wrapper scripts executed.
 
 ### 3. Docker Compose
 ```bash

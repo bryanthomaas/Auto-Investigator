@@ -1,7 +1,7 @@
 import asyncio
 import json
+import os
 import sys
-import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,17 +13,26 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from engine.agent import (
+    _extract_interaction_output,
+    _run_gemini_loop,
     analyze_method_with_ai,
     ask_codebase_question,
     review_pull_request_with_ai,
     run_investigation_agent,
 )
 from engine.github_pr import build_pr_body, build_pr_title, create_pull_request
-from engine.java_index import index_java_project, run_static_bug_scan
-from engine.runner import extract_missing_packages, sanitize_output
+from engine.java_index import _parse_pom_xml, _strip_comments, index_java_project, run_static_bug_scan
+from engine.runner import (
+    _parse_all_junit_xml,
+    _sanitized_subprocess_env,
+    extract_missing_packages,
+    sanitize_output,
+    validate_test_class_selector,
+)
 from engine.repo import (
     DEMO_REPO_URL,
     clone_repository,
+    read_repo_bundle,
     safe_resolve,
     safe_rmtree,
     scan_repository,
@@ -520,3 +529,175 @@ def test_ai_suite_ask_method_and_pr_review(tmp_path: Path):
         assert len(rev_res["security_checks"]) == 1
     finally:
         safe_rmtree(repo_dir)
+
+
+def test_runner_security_sanitizes_env_and_validates_test_class(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "AIzaSuperSecretTestKey")
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_SuperSecretToken")
+    env = _sanitized_subprocess_env()
+    assert "GEMINI_API_KEY" not in env
+    assert "GITHUB_TOKEN" not in env
+
+    assert validate_test_class_selector("com.example.AppTest#shouldWork") == "com.example.AppTest#shouldWork"
+    for bad in ["AppTest & calc.exe", "AppTest|whoami", "%GEMINI_API_KEY%", "AppTest;rm -rf /"]:
+        with pytest.raises(ValueError):
+            validate_test_class_selector(bad)
+
+
+def test_multi_module_junit_xml_aggregation(tmp_path: Path):
+    mod_a = tmp_path / "mod-a" / "target" / "surefire-reports"
+    mod_b = tmp_path / "mod-b" / "target" / "surefire-reports"
+    mod_a.mkdir(parents=True)
+    mod_b.mkdir(parents=True)
+    (mod_a / "TEST-AlphaTest.xml").write_text(
+        '<testsuite name="AlphaTest"><testcase classname="AlphaTest" name="ok1"/></testsuite>',
+        encoding="utf-8",
+    )
+    (mod_b / "TEST-BetaTest.xml").write_text(
+        '<testsuite name="BetaTest">'
+        '<testcase classname="BetaTest" name="ok2"/>'
+        '<testcase classname="BetaTest" name="bad1"><failure type="AssertionError" message="boom">trace</failure></testcase>'
+        "</testsuite>",
+        encoding="utf-8",
+    )
+    passed, failed, errors, skipped, failures = _parse_all_junit_xml(tmp_path, "surefire-reports")
+    assert (passed, failed, errors, skipped) == (2, 1, 0, 0)
+    assert len(failures) == 1 and failures[0].test_method == "bad1"
+
+
+def test_strip_comments_preserves_urls_and_pom_ignores_xml_comments(tmp_path: Path):
+    src = 'class UrlHolder {\n  String u = "https://example.com/a//b"; // trailing comment\n}\n'
+    stripped = _strip_comments(src)
+    assert '"https://example.com/a//b"' in stripped
+    assert "trailing comment" not in stripped
+
+    pom = tmp_path / "pom.xml"
+    pom.write_text(
+        "<project><dependencies>\n"
+        "<!--\n<dependency><groupId>com.fake</groupId><artifactId>commented-out</artifactId></dependency>\n-->\n"
+        "<dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId></dependency>\n"
+        "</dependencies></project>",
+        encoding="utf-8",
+    )
+    _, deps = _parse_pom_xml(pom, repo_root=tmp_path)
+    assert [d.artifact_id for d in deps] == ["junit-jupiter"]
+
+
+def test_symlink_skipped_in_read_repo_bundle(tmp_path: Path):
+    outside = tmp_path / "outside_secret.txt"
+    outside.write_text("TOP_SECRET_VALUE", encoding="utf-8")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "Safe.java").write_text("class Safe {}\n", encoding="utf-8")
+    link = repo / "leak.txt"
+    try:
+        os.symlink(outside, link)
+    except OSError:
+        pytest.skip("OS policy does not allow creating symlinks without elevated privileges")
+
+    files, _, _, _, _, text_sources = read_repo_bundle(repo)
+    assert "Safe.java" in files
+    assert "leak.txt" not in files
+    assert "leak.txt" not in text_sources
+
+
+def test_gemini_404_fallback_failed_status_and_step_limit_stubs(tmp_path: Path):
+    # 1. Failed status surfaces error cleanly
+    with pytest.raises(RuntimeError, match="quota"):
+        _extract_interaction_output(SimpleNamespace(status="failed", errors=["quota exceeded"], steps=[], output_text=""))
+
+    # 2. 404 on primary model automatically tries fallback model and closes pending function_call at step limit
+    repo_dir = tmp_path / "loop_test"
+    clone_repository(DEMO_REPO_URL, repo_dir, cache_dir=CACHE_DIR)
+    try:
+        files, _, _, _ = scan_repository(repo_dir)
+        idx = index_java_project(repo_dir, "buggy-java-shop", files)
+        from engine.agent import AgentToolbox
+
+        toolbox = AgentToolbox(repo_dir, idx, CACHE_DIR)
+        seen_models = []
+        seen_inputs = []
+
+        class FallbackAndStubInteractions:
+            def create(self, **kwargs):
+                model = kwargs.get("model")
+                seen_models.append(model)
+                seen_inputs.append(kwargs.get("input"))
+                if len(seen_models) == 1:
+                    raise RuntimeError("404 NOT_FOUND: model unavailable")
+                # First call on fallback returns a function_call; step 1 executes it and returns ANOTHER pending call;
+                # step-limit finalization must send a function_result stub before receiving JSON.
+                if isinstance(kwargs.get("input"), str):
+                    return SimpleNamespace(
+                        id="fb-1",
+                        status="requires_action",
+                        steps=[SimpleNamespace(type="function_call", id="c1", name="list_java_classes", arguments={})],
+                        output_text="",
+                    )
+                if kwargs.get("tools"):
+                    return SimpleNamespace(
+                        id="fb-2",
+                        status="requires_action",
+                        steps=[SimpleNamespace(type="function_call", id="c2", name="get_git_diff", arguments={})],
+                        output_text="",
+                    )
+                return SimpleNamespace(
+                    id="fb-3",
+                    status="completed",
+                    steps=[],
+                    output_text=json.dumps({"overview": "Done", "architecture": "", "bugs": [], "proposed_changes": []}),
+                )
+
+        parsed, used_model, warn = _run_gemini_loop(
+            toolbox=toolbox,
+            repo_name="buggy-java-shop",
+            static_bugs=[],
+            api_key="test-key",
+            max_steps=1,
+            client_override=SimpleNamespace(interactions=FallbackAndStubInteractions()),
+        )
+        assert parsed is not None and parsed["overview"] == "Done"
+        assert warn is None
+        assert len(set(seen_models)) == 2
+        # Final call must have sent function_result stub for pending call_id "c2"
+        last_input = seen_inputs[-1]
+        assert isinstance(last_input, list) and last_input[0]["type"] == "function_result" and last_input[0]["call_id"] == "c2"
+    finally:
+        safe_rmtree(repo_dir)
+
+
+def test_github_pr_url_encodes_paths():
+    requested_paths = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested_paths.append((request.method, str(request.url.raw_path, "ascii")))
+        p = request.url.path
+        if p == "/user":
+            return httpx.Response(200, json={"login": "owner"})
+        if p == "/repos/owner/app":
+            return httpx.Response(200, json={"default_branch": "main", "permissions": {"push": True}})
+        if p == "/repos/owner/app/git/ref/heads/main":
+            return httpx.Response(200, json={"object": {"sha": "deadbeef"}})
+        if p == "/repos/owner/app/git/refs":
+            return httpx.Response(201, json={"ref": "refs/heads/fix-1"})
+        if "/contents/" in p and request.method == "GET":
+            return httpx.Response(404, json={})
+        if "/contents/" in p and request.method == "PUT":
+            return httpx.Response(201, json={})
+        if p == "/repos/owner/app/pulls":
+            return httpx.Response(201, json={"html_url": "https://github.com/owner/app/pull/7", "number": 7, "title": "t"})
+        return httpx.Response(404, json={})
+
+    pr = asyncio.run(
+        create_pull_request(
+            repo_url="https://github.com/owner/app",
+            github_token="ghp_test",
+            changed_files={"src/My File #1.java": "class A {}"},
+            title="fix",
+            body="body",
+            branch_name="fix-1",
+            transport=httpx.MockTransport(handler),
+        )
+    )
+    assert pr.pr_number == 7
+    assert any("/contents/src/My%20File%20%231.java" in raw for _, raw in requested_paths)

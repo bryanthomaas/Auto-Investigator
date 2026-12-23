@@ -146,8 +146,11 @@ async def get_job_status(job_id: uuid.UUID):
 
 @app.get("/api/job/{job_id}/events")
 async def stream_job_events(job_id: uuid.UUID):
+    sid = str(job_id)
+    if job_manager.get_job(sid) is None:
+        raise HTTPException(status_code=404, detail="Job not found")
     return StreamingResponse(
-        job_manager.subscribe(str(job_id)),
+        job_manager.subscribe(sid),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",

@@ -140,11 +140,23 @@ def _init_demo_git_repo(target: Path) -> None:
     subprocess.run(["git", "commit", "-q", "-m", "chore: initial snapshot"], cwd=str(target), env=env, check=True, timeout=15)
 
 
+def _evict_old_cached_repos(repos_root: Path, max_cached: int = 12) -> None:
+    if not repos_root.is_dir() or max_cached <= 0:
+        return
+    entries = [p for p in repos_root.iterdir() if p.is_dir()]
+    if len(entries) <= max_cached:
+        return
+    entries.sort(key=lambda p: p.stat().st_mtime)
+    for stale in entries[: len(entries) - max_cached]:
+        safe_rmtree(stale)
+
+
 def clone_repository(
     repo_url: str,
     target_dir: str | Path,
     timeout: int = 60,
     cache_dir: Optional[str | Path] = None,
+    max_cached_repos: int = 12,
 ) -> bool:
     """
     Clones repo_url into target_dir using fast shallow single-branch clones and an
@@ -162,7 +174,7 @@ def clone_repository(
                 if not hit:
                     template.parent.mkdir(parents=True, exist_ok=True)
                     _init_demo_git_repo(template)
-                shutil.copytree(template, target)
+                shutil.copytree(template, target, symlinks=True)
             return hit
         _init_demo_git_repo(target)
         return False
@@ -170,12 +182,12 @@ def clone_repository(
     if cache_dir is not None:
         owner, repo, normalized, _ = validate_repo_url(repo_url)
         cache_key = f"{owner}__{repo}"
-        cached_repo = Path(cache_dir) / "repos" / cache_key
-        cached_repo.parent.mkdir(parents=True, exist_ok=True)
+        repos_root = Path(cache_dir) / "repos"
+        cached_repo = repos_root / cache_key
+        repos_root.mkdir(parents=True, exist_ok=True)
 
         with _get_repo_lock(cache_key):
             if (cached_repo / ".git").is_dir():
-                # Fast shallow refresh; keep cached snapshot if network hiccups
                 try:
                     refresh = subprocess.run(
                         ["git", "fetch", "--depth", "1", "--no-tags", "origin"],
@@ -196,14 +208,14 @@ def clone_repository(
                         )
                 except subprocess.TimeoutExpired:
                     pass
-                shutil.copytree(cached_repo, target)
+                shutil.copytree(cached_repo, target, symlinks=True)
                 return True
 
             safe_rmtree(cached_repo)
             try:
                 result = subprocess.run(
                     ["git", "clone", "--depth", "1", "--single-branch", "--no-tags", "--", normalized, str(cached_repo)],
-                    cwd=str(cached_repo.parent),
+                    cwd=str(repos_root),
                     env=_git_env(),
                     capture_output=True,
                     text=True,
@@ -218,7 +230,8 @@ def clone_repository(
                 err = (result.stderr or result.stdout or "Unknown git error").strip()
                 raise RuntimeError(f"Failed to clone repository: {err}")
 
-            shutil.copytree(cached_repo, target)
+            shutil.copytree(cached_repo, target, symlinks=True)
+            _evict_old_cached_repos(repos_root, max_cached=max_cached_repos)
             return False
 
     try:
@@ -242,18 +255,21 @@ def clone_repository(
 
 
 MAX_CACHED_TEXT_BYTES = 250_000
+MAX_EXTRA_JAVA_FILES = 250
 
 
 def _read_single_file_stats(item: Tuple[Path, str, str]) -> Tuple[str, str, int, Optional[str], Optional[str]]:
     full_path, rel_path, ext = item
+    if full_path.is_symlink():
+        return rel_path, ext, 0, None, None
     try:
         raw = full_path.read_text(encoding="utf-8", errors="ignore")
     except OSError:
         return rel_path, ext, 0, None, None
+    bounded = raw if len(raw) <= MAX_CACHED_TEXT_BYTES else raw[:MAX_CACHED_TEXT_BYTES]
     lines = raw.count("\n") + (1 if raw else 0)
-    java_raw = raw if ext == ".java" else None
-    text_raw = raw if len(raw) <= MAX_CACHED_TEXT_BYTES else raw[:MAX_CACHED_TEXT_BYTES]
-    return rel_path, ext, lines, java_raw, text_raw
+    java_raw = bounded if ext == ".java" else None
+    return rel_path, ext, lines, java_raw, bounded
 
 
 def read_repo_bundle(
@@ -263,14 +279,17 @@ def read_repo_bundle(
 ) -> Tuple[List[str], int, int, List[str], Dict[str, str], Dict[str, str]]:
     """
     Single-pass parallel repository walker that counts lines, detects languages,
-    and retains both Java sources and general text files in memory for zero-duplicate I/O.
+    skips symlinks, and retains bounded Java + text sources for zero-duplicate I/O.
     """
     root_path = Path(repo_path)
     candidates: List[Tuple[Path, str, str]] = []
     extra_java: List[Tuple[Path, str, str]] = []
 
-    for root, dirs, files in os.walk(root_path):
-        dirs[:] = sorted(d for d in dirs if d not in IGNORE_DIRS and not d.startswith("."))
+    for root, dirs, files in os.walk(root_path, followlinks=False):
+        dirs[:] = sorted(
+            d for d in dirs
+            if d not in IGNORE_DIRS and not d.startswith(".") and not (Path(root) / d).is_symlink()
+        )
         for fname in sorted(files):
             if fname.lower() in IGNORE_FILENAMES:
                 continue
@@ -278,10 +297,12 @@ def read_repo_bundle(
             if ext in IGNORE_EXTENSIONS:
                 continue
             full_path = Path(root) / fname
+            if full_path.is_symlink():
+                continue
             rel_path = full_path.relative_to(root_path).as_posix()
             if len(candidates) < max_files:
                 candidates.append((full_path, rel_path, ext))
-            elif ext == ".java":
+            elif ext == ".java" and len(extra_java) < MAX_EXTRA_JAVA_FILES:
                 extra_java.append((full_path, rel_path, ext))
 
     all_items = candidates + extra_java
@@ -319,18 +340,6 @@ def read_repo_bundle(
     return file_list, len(file_list), total_lines, languages, java_sources, text_sources
 
 
-def read_repo_snapshot(
-    repo_path: str | Path,
-    max_files: int = 500,
-    max_lines: int = 150_000,
-) -> Tuple[List[str], int, int, List[str], Dict[str, str]]:
-    """Backwards-compatible wrapper returning (file_list, total_files, total_lines, languages, java_sources)."""
-    file_list, total_files, total_lines, languages, java_sources, _ = read_repo_bundle(
-        repo_path, max_files=max_files, max_lines=max_lines
-    )
-    return file_list, total_files, total_lines, languages, java_sources
-
-
 def scan_repository(
     repo_path: str | Path,
     max_files: int = 500,
@@ -340,7 +349,7 @@ def scan_repository(
     Walks repo_path while honoring ignore rules and hard file/line caps.
     Returns (file_list, total_files, total_lines, detected_languages).
     """
-    file_list, total_files, total_lines, languages, _ = read_repo_snapshot(
+    file_list, total_files, total_lines, languages, _, _ = read_repo_bundle(
         repo_path, max_files=max_files, max_lines=max_lines
     )
     return file_list, total_files, total_lines, languages
@@ -376,7 +385,7 @@ def get_working_diff(repo_path: str | Path) -> str:
         if rel.startswith(("target/", "build/", "out/", ".cache/")):
             continue
         p = Path(repo_path) / rel
-        if not p.is_file() or p.suffix.lower() in IGNORE_EXTENSIONS:
+        if p.is_symlink() or not p.is_file() or p.suffix.lower() in IGNORE_EXTENSIONS:
             continue
         try:
             content_lines = p.read_text(encoding="utf-8", errors="ignore").splitlines()
@@ -410,6 +419,6 @@ def get_changed_files_map(repo_path: str | Path) -> Dict[str, str]:
             if rel.startswith(("target/", "build/", "out/", ".cache/")):
                 continue
             p = Path(repo_path) / rel
-            if p.is_file() and p.suffix.lower() not in IGNORE_EXTENSIONS:
+            if not p.is_symlink() and p.is_file() and p.suffix.lower() not in IGNORE_EXTENSIONS:
                 changed[rel] = p.read_text(encoding="utf-8", errors="ignore")
     return changed

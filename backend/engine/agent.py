@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from google import genai
-from google.genai import types
 
 from config import settings
 from engine.java_index import run_static_bug_scan
@@ -150,6 +149,16 @@ def _is_capacity_or_rate_limit(exc: Exception) -> bool:
     return code in (429, 503) or any(tok in msg for tok in ("429", "503", "RESOURCE_EXHAUSTED", "UNAVAILABLE", "QUOTA", "RATE"))
 
 
+def _should_try_fallback_model(exc: Exception) -> bool:
+    code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
+    msg = str(exc).upper()
+    return (
+        _is_capacity_or_rate_limit(exc)
+        or code in (404, 500, 504)
+        or any(tok in msg for tok in ("404", "NOT_FOUND", "500", "504", "INTERNAL", "DEADLINE"))
+    )
+
+
 def verify_gemini_availability(
     api_key: Optional[str] = None,
     model_name: Optional[str] = None,
@@ -158,24 +167,40 @@ def verify_gemini_availability(
     if not key or key.lower() == "placeholder":
         return False, "No Gemini API key configured. Static analysis & JUnit execution still work locally.", "NO_KEY"
 
-    target = model_name or settings.gemini_model
-    try:
-        client = genai.Client(api_key=key)
-        if hasattr(client, "interactions") and hasattr(client.interactions, "create"):
-            client.interactions.create(model=target, input="ping")
-        else:
-            client.models.generate_content(model=target, contents="ping")
-        return True, f"Gemini API connected ({target}).", None
-    except Exception as exc:
-        msg = str(exc)
-        upper = msg.upper()
-        if _is_capacity_or_rate_limit(exc):
-            return False, f"Gemini rate limit or temporary overload: {msg[:180]}", "RATE_LIMIT"
-        if any(tok in upper for tok in ("401", "403", "API_KEY", "UNAUTHENTICATED", "PERMISSION_DENIED")):
-            return False, "Invalid or unauthorized Gemini API key.", "INVALID_KEY"
-        if "404" in upper or "NOT_FOUND" in upper:
-            return False, f"Gemini model '{target}' not found.", "MODEL_NOT_FOUND"
-        return False, f"Gemini connection error: {msg[:200]}", "CONNECTION_ERROR"
+    primary = model_name or settings.gemini_model
+    models = [primary]
+    if not model_name and settings.gemini_fallback_model and settings.gemini_fallback_model != primary:
+        models.append(settings.gemini_fallback_model)
+
+    client = genai.Client(api_key=key)
+    last_exc: Optional[Exception] = None
+    last_model = primary
+    for target in models:
+        last_model = target
+        try:
+            if hasattr(client, "interactions") and hasattr(client.interactions, "create"):
+                inter = client.interactions.create(model=target, input="ping")
+                if getattr(inter, "status", None) == "failed":
+                    errs = getattr(inter, "errors", None) or "Interaction failed."
+                    raise RuntimeError(str(errs))
+            else:
+                client.models.generate_content(model=target, contents="ping")
+            return True, f"Gemini API connected ({target}).", None
+        except Exception as exc:
+            last_exc = exc
+            if _should_try_fallback_model(exc) and target != models[-1]:
+                continue
+            break
+
+    msg = str(last_exc or "Unknown Gemini error")
+    upper = msg.upper()
+    if last_exc and _is_capacity_or_rate_limit(last_exc):
+        return False, f"Gemini rate limit or temporary overload: {msg[:180]}", "RATE_LIMIT"
+    if any(tok in upper for tok in ("401", "403", "API_KEY", "UNAUTHENTICATED", "PERMISSION_DENIED")):
+        return False, "Invalid or unauthorized Gemini API key.", "INVALID_KEY"
+    if "404" in upper or "NOT_FOUND" in upper:
+        return False, f"Gemini model '{last_model}' not found.", "MODEL_NOT_FOUND"
+    return False, f"Gemini connection error: {msg[:200]}", "CONNECTION_ERROR"
 
 
 class AgentToolbox:
@@ -333,12 +358,17 @@ class AgentToolbox:
             rx = re.compile(re.escape(pattern))
 
         matches = []
-        for root, dirs, files in os.walk(self.repo_dir):
-            dirs[:] = [d for d in dirs if d not in IGNORE_DIRS and not d.startswith(".")]
+        for root, dirs, files in os.walk(self.repo_dir, followlinks=False):
+            dirs[:] = [
+                d for d in dirs
+                if d not in IGNORE_DIRS and not d.startswith(".") and not (Path(root) / d).is_symlink()
+            ]
             for fname in files:
                 if not fname.endswith((".java", ".xml", ".gradle", ".kts")):
                     continue
                 fpath = Path(root) / fname
+                if fpath.is_symlink():
+                    continue
                 rel = fpath.relative_to(self.repo_dir).as_posix()
                 try:
                     for idx, line in enumerate(fpath.read_text(encoding="utf-8", errors="ignore").splitlines(), start=1):
@@ -418,6 +448,11 @@ class AgentToolbox:
 
 
 def _extract_interaction_output(interaction: Any) -> Tuple[List[Any], str]:
+    status = getattr(interaction, "status", None)
+    errors = getattr(interaction, "errors", None)
+    if status == "failed":
+        raise RuntimeError(f"Gemini interaction failed: {errors or 'unknown error'}")
+
     steps = getattr(interaction, "steps", None) or []
     fn_calls = [s for s in steps if getattr(s, "type", None) == "function_call"]
     text = getattr(interaction, "output_text", None) or ""
@@ -432,6 +467,8 @@ def _extract_interaction_output(interaction: Any) -> Tuple[List[Any], str]:
         text = "".join(parts)
     if not text and hasattr(interaction, "text") and interaction.text:
         text = str(interaction.text)
+    if not fn_calls and not text.strip() and errors:
+        raise RuntimeError(f"Gemini returned errors without output: {errors}")
     return fn_calls, text.strip()
 
 
@@ -491,8 +528,10 @@ def _run_gemini_loop(
                 input=initial_prompt,
                 tools=TOOL_DECLARATIONS,
             )
+            last_fn_calls: List[Any] = []
             for _ in range(max_steps):
                 fn_calls, text = _extract_interaction_output(interaction)
+                last_fn_calls = fn_calls
                 if not fn_calls:
                     parsed = _parse_json_object(text)
                     if parsed:
@@ -534,13 +573,31 @@ def _run_gemini_loop(
                     tools=TOOL_DECLARATIONS,
                     previous_interaction_id=getattr(interaction, "id", None),
                 )
+                last_fn_calls, _ = _extract_interaction_output(interaction)
 
-            # Budget reached: synthesize final JSON without additional tool calls
-            final_inter = client.interactions.create(
-                model=model,
-                input="Step limit reached. Output ONLY the final valid JSON investigation report based on your observed tool outputs.",
-                previous_interaction_id=getattr(interaction, "id", None),
-            )
+            # Budget reached: close any unanswered function_call steps before requesting final JSON
+            if last_fn_calls:
+                stub_payload = [
+                    {
+                        "type": "function_result",
+                        "name": getattr(fc, "name", ""),
+                        "call_id": getattr(fc, "id", getattr(fc, "name", "")),
+                        "is_error": True,
+                        "result": [{"type": "text", "text": json.dumps({"error": "Step limit reached; output final JSON report now."})}],
+                    }
+                    for fc in last_fn_calls
+                ]
+                final_inter = client.interactions.create(
+                    model=model,
+                    input=stub_payload,
+                    previous_interaction_id=getattr(interaction, "id", None),
+                )
+            else:
+                final_inter = client.interactions.create(
+                    model=model,
+                    input="Step limit reached. Output ONLY the final valid JSON investigation report based on your observed tool outputs.",
+                    previous_interaction_id=getattr(interaction, "id", None),
+                )
             _, final_text = _extract_interaction_output(final_inter)
             parsed = _parse_json_object(final_text)
             if parsed:
@@ -548,7 +605,7 @@ def _run_gemini_loop(
             return None, model, "Reached max agent steps before JSON synthesis."
         except Exception as exc:
             last_error = str(exc)
-            if _is_capacity_or_rate_limit(exc) and model != models_to_try[-1]:
+            if _should_try_fallback_model(exc) and model != models_to_try[-1]:
                 continue
             return None, model, f"Gemini API error ({model}): {last_error[:220]}"
 
@@ -881,12 +938,29 @@ def run_investigation_agent(
 
         if toolbox.proposed_changes and not baseline_missing_deps:
             after_fix = toolbox.execute("run_tests", {"stage": "after_fix"})
-            if not after_fix.get("compiled"):
+            fix_regressed = (
+                not after_fix.get("compiled")
+                or (not is_demo and (after_fix.get("failed", 0) > 0 or after_fix.get("errors", 0) > 0))
+            )
+            if fix_regressed:
+                # Remove any uncompilable generated test files left over from a partial AI run
+                if not after_fix.get("compiled"):
+                    for tp in list(toolbox.generated_tests.keys()):
+                        try:
+                            safe_resolve(root, tp).unlink(missing_ok=True)
+                        except Exception:
+                            pass
+                        toolbox.generated_tests.pop(tp, None)
                 for p in list(toolbox.proposed_changes.keys()):
                     subprocess.run(["git", "checkout", "--", p], cwd=str(root), capture_output=True, timeout=15)
                 toolbox.proposed_changes.clear()
             else:
-                all_green = after_fix.get("failed", 1) == 0 and after_fix.get("errors", 1) == 0
+                all_green = (
+                    bool(after_fix.get("compiled"))
+                    and after_fix.get("passed", 0) > 0
+                    and after_fix.get("failed", 0) == 0
+                    and after_fix.get("errors", 0) == 0
+                )
                 for ch in toolbox.proposed_changes.values():
                     ch.verified_by_tests = all_green
                     ch.diff = subprocess.run(
@@ -899,10 +973,16 @@ def run_investigation_agent(
 
         toolbox.execute("get_git_diff", {})
 
-    # Mark proposed changes verified if the latest test run compiled with 0 failures & 0 errors
+    # Mark proposed changes verified ONLY if the latest test run compiled with >=1 passing test and 0 failures/errors
     latest_run = toolbox.test_runs[-1] if toolbox.test_runs else None
     had_repro_failure = any(r.compiled and (r.failed > 0 or r.errors > 0) for r in toolbox.test_runs)
-    latest_green = bool(latest_run and latest_run.compiled and latest_run.failed == 0 and latest_run.errors == 0)
+    latest_green = bool(
+        latest_run
+        and latest_run.compiled
+        and latest_run.passed > 0
+        and latest_run.failed == 0
+        and latest_run.errors == 0
+    )
     for ch in toolbox.proposed_changes.values():
         ch.verified_by_tests = latest_green
 
@@ -982,7 +1062,7 @@ def run_investigation_agent(
             proposed_changes=proposed_list,
             git_diff=git_diff,
             tool_trace=toolbox.tool_trace,
-            file_tree=file_tree[:200],
+            file_tree=file_tree,
         )
 
     prod_count = sum(1 for c in java_index.classes if not c.is_test)
@@ -1033,7 +1113,7 @@ def run_investigation_agent(
         proposed_changes=list(toolbox.proposed_changes.values()),
         git_diff=git_diff,
         tool_trace=toolbox.tool_trace,
-        file_tree=file_tree[:200],
+        file_tree=file_tree,
     )
 
 
@@ -1066,7 +1146,7 @@ def _call_gemini_text(
             raise RuntimeError("Gemini returned an empty response.")
         except Exception as exc:
             last_err = str(exc)
-            if _is_capacity_or_rate_limit(exc) and model != models_to_try[-1]:
+            if _should_try_fallback_model(exc) and model != models_to_try[-1]:
                 continue
             raise RuntimeError(f"Gemini request failed ({model}): {last_err[:220]}") from exc
 
@@ -1118,7 +1198,9 @@ def ask_codebase_question(
             continue
         lines = raw.splitlines()[:180]
         numbered = "\n".join(f"{i}: {ln}" for i, ln in enumerate(lines, start=1))
-        chunk = f"### File: {fp}\n```java\n{numbered}\n```"
+        ext = Path(fp).suffix.lstrip(".").lower()
+        fence_lang = {"java": "java", "xml": "xml", "gradle": "groovy", "kts": "kotlin", "md": "markdown", "json": "json", "yml": "yaml", "yaml": "yaml", "py": "python", "js": "javascript", "ts": "typescript"}.get(ext, "")
+        chunk = f"### File: {fp}\n```{fence_lang}\n{numbered}\n```"
         if len(chunk) > budget:
             chunk = chunk[:budget]
         excerpts.append(chunk)
@@ -1236,7 +1318,8 @@ def review_pull_request_with_ai(
         "You are a Principal Software Engineer conducting a pre-merge PR & security risk review.\n"
         f"Repository: {report.repo_name} ({report.detected_framework})\n"
         f"PR Title: {pr_title}\n"
-        f"Test Runs:\n{runs_summary}\n"
+        + (f"PR Description:\n{pr_body[:4000]}\n\n" if pr_body.strip() else "")
+        + f"Test Runs:\n{runs_summary}\n"
         f"Findings:\n{bugs_summary}\n\n"
         f"Unified Diff:\n```diff\n{diff_excerpt}\n```\n\n"
         "Return ONLY valid JSON (no markdown fences) matching:\n"

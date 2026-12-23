@@ -20,6 +20,9 @@ class Settings(BaseSettings):
     clone_timeout_sec: int = 60
     cmd_timeout_sec: int = 120
     max_agent_steps: int = 14
+    allow_untrusted_wrappers: bool = False
+    max_concurrent_jobs: int = 2
+    max_cached_repos: int = 12
 
     model_config = SettingsConfigDict(
         env_file=(str(BASE_DIR / ".env"), str(ROOT_DIR / ".env")),

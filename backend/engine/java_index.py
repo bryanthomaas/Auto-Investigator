@@ -39,10 +39,21 @@ GRADLE_DEP_RE = re.compile(
 )
 
 
+_COMMENT_OR_STRING_RE = re.compile(
+    r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|/\*.*?\*/|//[^\n]*',
+    re.DOTALL,
+)
+
+
 def _strip_comments(source: str) -> str:
-    """Replace comments with newlines only so line numbers stay exact in O(n) time."""
-    no_block = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"), source, flags=re.DOTALL)
-    return re.sub(r"//[^\n]*", "", no_block)
+    """Replace comments with newlines only (preserving string/char literals like URLs) so line numbers stay exact."""
+    def _repl(match: re.Match) -> str:
+        tok = match.group(0)
+        if tok[0] in ('"', "'"):
+            return tok
+        return "\n" * tok.count("\n")
+
+    return _COMMENT_OR_STRING_RE.sub(_repl, source)
 
 
 def _find_method_end_line(clean_lines: List[str], start_line: int, max_span: int = 120) -> int:
@@ -181,10 +192,11 @@ def _parse_pom_xml(pom_path: Path, repo_root: Optional[Path] = None) -> Tuple[st
     except ET.ParseError:
         pass
 
-    # Extract <dependency> blocks with exact line numbers & raw XML snippet
-    nl_offsets = [i for i, ch in enumerate(raw_text) if ch == "\n"]
+    # Strip XML comments while preserving line count, then extract <dependency> blocks
+    clean_xml = re.sub(r"<!--.*?-->", lambda m: "\n" * m.group(0).count("\n"), raw_text, flags=re.DOTALL)
+    nl_offsets = [i for i, ch in enumerate(clean_xml) if ch == "\n"]
     seen: set[tuple[str, str]] = set()
-    for match in POM_DEP_BLOCK_RE.finditer(raw_text):
+    for match in POM_DEP_BLOCK_RE.finditer(clean_xml):
         block = match.group(0)
         fields = {tag: val.strip() for tag, val in POM_TAG_RE.findall(block)}
         gid = fields.get("groupId", "")
@@ -331,11 +343,16 @@ def index_java_project(
     if java_sources is not None:
         source_items = sorted(java_sources.items(), key=lambda kv: kv[0])
     else:
-        for dirpath, dirs, files in os.walk(root):
-            dirs[:] = sorted(d for d in dirs if d not in IGNORE_DIRS and not d.startswith("."))
+        for dirpath, dirs, files in os.walk(root, followlinks=False):
+            dirs[:] = sorted(
+                d for d in dirs
+                if d not in IGNORE_DIRS and not d.startswith(".") and not (Path(dirpath) / d).is_symlink()
+            )
             for fname in sorted(files):
                 if fname.endswith(".java"):
                     jfile = Path(dirpath) / fname
+                    if jfile.is_symlink():
+                        continue
                     rel_path = jfile.relative_to(root).as_posix()
                     try:
                         source_items.append((rel_path, jfile.read_text(encoding="utf-8", errors="ignore")))
@@ -429,11 +446,11 @@ def run_static_bug_scan(
                 raw_text = fpath.read_text(encoding="utf-8", errors="ignore")
             except OSError:
                 continue
-        lines = raw_text.splitlines()
+        lines = _strip_comments(raw_text).splitlines()
 
         for lineno, line in enumerate(lines, start=1):
             stripped = line.strip()
-            if stripped.startswith(("//", "*", "/*")):
+            if not stripped:
                 continue
 
             # 1. Reference equality (== / !=) against String literal

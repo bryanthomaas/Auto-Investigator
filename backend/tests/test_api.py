@@ -38,6 +38,17 @@ def test_invalid_repo_url_returns_400():
         assert resp.status_code == 400
 
 
+def test_unknown_job_sse_returns_404_and_validate_no_key():
+    with TestClient(app) as client:
+        sse_missing = client.get("/api/job/00000000-0000-0000-0000-000000000000/events")
+        assert sse_missing.status_code == 404
+
+        val = client.post("/api/gemini/validate", json={"api_key": ""})
+        assert val.status_code == 200
+        assert val.json()["valid"] is False
+        assert val.json()["error_code"] == "NO_KEY"
+
+
 def test_end_to_end_demo_job_sse_termination_and_zip_download():
     with TestClient(app) as client:
         start = client.post("/api/job", json={"repo_url": "demo://buggy-java-shop"})

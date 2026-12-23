@@ -1,13 +1,18 @@
 import asyncio
 import gzip
 import json
+import logging
 import os
+import tempfile
+import threading
 import time
 import zipfile
 from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, AsyncGenerator, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
 
 from config import settings
 from engine.agent import (
@@ -41,7 +46,22 @@ class JobManager:
 
         self.jobs: "OrderedDict[str, Dict]" = OrderedDict()
         self.sources_cache: "OrderedDict[str, Dict[str, str]]" = OrderedDict()
+        self._sources_lock = threading.Lock()
         self.subscribers: Dict[str, List[asyncio.Queue]] = {}
+        self._sem_loop: Optional[asyncio.AbstractEventLoop] = None
+        self._job_semaphore: Optional[asyncio.Semaphore] = None
+
+        # Best-effort cleanup of any orphaned repo working dirs left behind by interrupted jobs
+        for orphan in self.jobs_dir.glob("*/repo"):
+            if orphan.is_dir():
+                safe_rmtree(orphan)
+
+    def _get_job_semaphore(self) -> asyncio.Semaphore:
+        loop = asyncio.get_running_loop()
+        if self._job_semaphore is None or self._sem_loop is not loop:
+            self._sem_loop = loop
+            self._job_semaphore = asyncio.Semaphore(max(1, settings.max_concurrent_jobs))
+        return self._job_semaphore
 
     def _job_dir(self, job_id: str) -> Path:
         return self.jobs_dir / job_id
@@ -62,15 +82,17 @@ class JobManager:
         jdir.mkdir(parents=True, exist_ok=True)
         with gzip.open(self._sources_file(job_id), "wt", encoding="utf-8", compresslevel=4) as gz:
             json.dump(java_sources, gz)
-        self.sources_cache[job_id] = java_sources
-        self.sources_cache.move_to_end(job_id)
-        while len(self.sources_cache) > MAX_SOURCE_CACHE_JOBS:
-            self.sources_cache.popitem(last=False)
+        with self._sources_lock:
+            self.sources_cache[job_id] = java_sources
+            self.sources_cache.move_to_end(job_id)
+            while len(self.sources_cache) > MAX_SOURCE_CACHE_JOBS:
+                self.sources_cache.popitem(last=False)
 
     def load_job_sources(self, job_id: str) -> Dict[str, str]:
-        if job_id in self.sources_cache:
-            self.sources_cache.move_to_end(job_id)
-            return self.sources_cache[job_id]
+        with self._sources_lock:
+            if job_id in self.sources_cache:
+                self.sources_cache.move_to_end(job_id)
+                return self.sources_cache[job_id]
         sfile = self._sources_file(job_id)
         if not sfile.is_file():
             return {}
@@ -78,10 +100,11 @@ class JobManager:
             with gzip.open(sfile, "rt", encoding="utf-8") as gz:
                 data = json.load(gz)
             if isinstance(data, dict):
-                self.sources_cache[job_id] = data
-                self.sources_cache.move_to_end(job_id)
-                while len(self.sources_cache) > MAX_SOURCE_CACHE_JOBS:
-                    self.sources_cache.popitem(last=False)
+                with self._sources_lock:
+                    self.sources_cache[job_id] = data
+                    self.sources_cache.move_to_end(job_id)
+                    while len(self.sources_cache) > MAX_SOURCE_CACHE_JOBS:
+                        self.sources_cache.popitem(last=False)
                 return data
         except (OSError, json.JSONDecodeError):
             return {}
@@ -147,7 +170,15 @@ class JobManager:
     def _persist_job(self, job_id: str, data: Dict) -> None:
         jdir = self._job_dir(job_id)
         jdir.mkdir(parents=True, exist_ok=True)
-        self._result_file(job_id).write_text(json.dumps(data, indent=2), encoding="utf-8")
+        fd, tmp_name = tempfile.mkstemp(prefix="result-", suffix=".tmp", dir=str(jdir))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(data, fh, indent=2)
+            os.replace(tmp_name, self._result_file(job_id))
+        except Exception:
+            if os.path.exists(tmp_name):
+                os.unlink(tmp_name)
+            raise
 
     def get_job(self, job_id: str) -> Optional[Dict]:
         if job_id in self.jobs:
@@ -207,10 +238,11 @@ class JobManager:
 
         try:
             current = self.get_job(job_id)
-            if current is not None:
-                yield f"data: {json.dumps(current)}\n\n"
-                if current.get("status") in TERMINAL_STATES:
-                    return
+            if current is None:
+                return
+            yield f"data: {json.dumps(current)}\n\n"
+            if current.get("status") in TERMINAL_STATES:
+                return
 
             while True:
                 try:
@@ -246,8 +278,12 @@ class JobManager:
             (out_dir / "changes.patch").write_text(report.git_diff, encoding="utf-8")
         (out_dir / "report.json").write_text(report.model_dump_json(indent=2), encoding="utf-8")
 
+        gen_root = (out_dir / "generated_tests").resolve()
         for tf in report.generated_tests:
-            test_dest = out_dir / "generated_tests" / Path(tf.path).name
+            rel_safe = Path(tf.path.lstrip("/\\"))
+            test_dest = (gen_root / rel_safe).resolve()
+            if not test_dest.is_relative_to(gen_root):
+                test_dest = gen_root / Path(tf.path).name
             test_dest.parent.mkdir(parents=True, exist_ok=True)
             test_dest.write_text(tf.content, encoding="utf-8")
 
@@ -273,151 +309,160 @@ class JobManager:
         jdir.mkdir(parents=True, exist_ok=True)
         loop = asyncio.get_running_loop()
 
-        try:
-            t_start = time.monotonic()
-            _, repo_name, normalized_url, is_demo = validate_repo_url(repo_url)
+        async with self._get_job_semaphore():
+            try:
+                t_start = time.monotonic()
+                _, repo_name, normalized_url, is_demo = validate_repo_url(repo_url)
 
-            # 1. Clone repository (uses local shallow mirror cache / pre-built demo template)
-            await self.broadcast_event(
-                job_id,
-                "CLONING",
-                "Loading demo Java shop repository..." if is_demo else f"Cloning {normalized_url}...",
-                12,
-            )
-            t_clone = time.monotonic()
-            cache_hit = await asyncio.to_thread(
-                clone_repository,
-                normalized_url,
-                repo_dir,
-                settings.clone_timeout_sec,
-                self.cache_dir,
-            )
-            clone_ms = int((time.monotonic() - t_clone) * 1000)
+                # 1. Clone repository (uses local shallow mirror cache / pre-built demo template)
+                await self.broadcast_event(
+                    job_id,
+                    "CLONING",
+                    "Loading demo Java shop repository..." if is_demo else f"Cloning {normalized_url}...",
+                    12,
+                )
+                t_clone = time.monotonic()
+                cache_hit = await asyncio.to_thread(
+                    clone_repository,
+                    normalized_url,
+                    repo_dir,
+                    settings.clone_timeout_sec,
+                    self.cache_dir,
+                    settings.max_cached_repos,
+                )
+                clone_ms = int((time.monotonic() - t_clone) * 1000)
 
-            # 2. Single-pass parallel scan & Java class/dependency indexing
-            await self.broadcast_event(
-                job_id,
-                "INDEXING",
-                f"Parsing Java classes and dependencies{' (cached mirror)' if cache_hit else ''}...",
-                28,
-            )
-            t_index = time.monotonic()
-            file_list, total_files, total_lines, languages, java_sources, all_text_sources = await asyncio.to_thread(
-                read_repo_bundle, repo_dir, settings.max_repo_files, settings.max_repo_lines
-            )
-            java_index = await asyncio.to_thread(
-                index_java_project, repo_dir, repo_name, file_list, java_sources
-            )
-            index_ms = int((time.monotonic() - t_index) * 1000)
+                # 2. Single-pass parallel scan & Java class/dependency indexing
+                await self.broadcast_event(
+                    job_id,
+                    "INDEXING",
+                    f"Parsing Java classes and dependencies{' (cached mirror)' if cache_hit else ''}...",
+                    28,
+                )
+                t_index = time.monotonic()
+                file_list, total_files, total_lines, languages, java_sources, all_text_sources = await asyncio.to_thread(
+                    read_repo_bundle, repo_dir, settings.max_repo_files, settings.max_repo_lines
+                )
+                java_index = await asyncio.to_thread(
+                    index_java_project, repo_dir, repo_name, file_list, java_sources
+                )
+                index_ms = int((time.monotonic() - t_index) * 1000)
 
-            # 3. Run autonomous investigation agent (streams live tool trace over SSE)
-            await self.broadcast_event(
-                job_id,
-                "INVESTIGATING",
-                f"Indexed {len(java_index.classes)} Java classes in {index_ms}ms — starting investigation...",
-                40,
-            )
-
-            def _on_agent_event(stage: str, msg: str, prog: int, evt: Optional[ToolTraceEvent]) -> None:
-                asyncio.run_coroutine_threadsafe(
-                    self.broadcast_event(job_id, stage, msg, prog, trace_event=evt),
-                    loop,
+                # 3. Run autonomous investigation agent (streams live tool trace over SSE)
+                await self.broadcast_event(
+                    job_id,
+                    "INVESTIGATING",
+                    f"Indexed {len(java_index.classes)} Java classes in {index_ms}ms — starting investigation...",
+                    40,
                 )
 
-            t_agent = time.monotonic()
-            report = await asyncio.to_thread(
-                run_investigation_agent,
-                repo_dir=repo_dir,
-                repo_name=repo_name,
-                repo_url=normalized_url,
-                is_demo=is_demo,
-                file_tree=file_list,
-                total_files=total_files,
-                total_lines=total_lines,
-                languages=languages,
-                java_index=java_index,
-                cache_dir=self.cache_dir,
-                api_key=custom_api_key,
-                max_steps=max_steps,
-                on_event=_on_agent_event,
-                java_sources=java_sources,
-            )
-            agent_ms = int((time.monotonic() - t_agent) * 1000)
-            total_ms = int((time.monotonic() - t_start) * 1000)
-            report.cache_hit = bool(cache_hit)
-            report.timings_ms = {
-                "clone_ms": clone_ms,
-                "index_ms": index_ms,
-                "agent_ms": agent_ms,
-                "total_ms": total_ms,
-            }
+                def _log_future_error(fut) -> None:
+                    try:
+                        fut.result()
+                    except Exception as cb_exc:
+                        logger.warning("Failed broadcasting SSE event for job %s: %s", job_id, cb_exc)
 
-            # Persist compressed repository sources for instant method snippets, file tree viewer & Ask AI
-            await asyncio.to_thread(self._save_sources, job_id, all_text_sources or java_sources)
-
-            # Capture modified/generated files map for on-demand PR creation before cleanup
-            changed_files = await asyncio.to_thread(get_changed_files_map, repo_dir)
-            self._changed_files_path(job_id).write_text(json.dumps(changed_files, indent=2), encoding="utf-8")
-
-            pr_preview = {
-                "can_create_live_pr": (not is_demo) and bool(changed_files),
-                "branch_name": f"auto-investigator/fix-{job_id[:8]}",
-                "title": build_pr_title(report),
-                "body": build_pr_body(report),
-                "files": sorted(changed_files.keys()),
-            }
-
-            # Optional autonomous PR creation if explicitly requested with a GitHub token
-            effective_gh_token = (github_token or settings.github_token or "").strip()
-            if auto_create_pr and not is_demo and changed_files and effective_gh_token:
-                await self.broadcast_event(job_id, "VERIFYING", "Opening GitHub Pull Request...", 92, report=report)
-                try:
-                    pr_res = await create_pull_request(
-                        repo_url=normalized_url,
-                        github_token=effective_gh_token,
-                        changed_files=changed_files,
-                        title=pr_preview["title"],
-                        body=pr_preview["body"],
-                        branch_name=pr_preview["branch_name"],
+                def _on_agent_event(stage: str, msg: str, prog: int, evt: Optional[ToolTraceEvent]) -> None:
+                    fut = asyncio.run_coroutine_threadsafe(
+                        self.broadcast_event(job_id, stage, msg, prog, trace_event=evt),
+                        loop,
                     )
-                    report.pull_request = pr_res
-                except Exception as pr_exc:
-                    report.llm_warning = (
-                        f"{report.llm_warning} | Auto-PR failed: {pr_exc}"
-                        if report.llm_warning
-                        else f"Auto-PR failed: {pr_exc}"
-                    )
+                    fut.add_done_callback(_log_future_error)
 
-            # 4. Package downloadable bundle
-            await self.broadcast_event(
-                job_id,
-                "VERIFYING",
-                "Packaging investigation report, tests, and patch bundle...",
-                95,
-                report=report,
-                pr_preview=pr_preview,
-            )
-            await asyncio.to_thread(self._package_bundle, job_id, report)
+                t_agent = time.monotonic()
+                report = await asyncio.to_thread(
+                    run_investigation_agent,
+                    repo_dir=repo_dir,
+                    repo_name=repo_name,
+                    repo_url=normalized_url,
+                    is_demo=is_demo,
+                    file_tree=file_list,
+                    total_files=total_files,
+                    total_lines=total_lines,
+                    languages=languages,
+                    java_index=java_index,
+                    cache_dir=self.cache_dir,
+                    api_key=custom_api_key,
+                    max_steps=max_steps,
+                    on_event=_on_agent_event,
+                    java_sources=java_sources,
+                )
+                agent_ms = int((time.monotonic() - t_agent) * 1000)
+                total_ms = int((time.monotonic() - t_start) * 1000)
+                report.cache_hit = bool(cache_hit)
+                report.timings_ms = {
+                    "clone_ms": clone_ms,
+                    "index_ms": index_ms,
+                    "agent_ms": agent_ms,
+                    "total_ms": total_ms,
+                }
 
-            await self.broadcast_event(
-                job_id,
-                "COMPLETED",
-                "Investigation complete!",
-                100,
-                report=report,
-                download_url=f"/api/job/{job_id}/download",
-                pr_preview=pr_preview,
-            )
-        except Exception as exc:
-            await self.broadcast_event(
-                job_id,
-                "FAILED",
-                f"Investigation failed: {exc}",
-                0,
-                error=str(exc),
-            )
-        finally:
-            await asyncio.to_thread(safe_rmtree, repo_dir)
+                # Persist compressed repository sources for instant method snippets, file tree viewer & Ask AI
+                await asyncio.to_thread(self._save_sources, job_id, all_text_sources or java_sources)
+
+                # Capture modified/generated files map for on-demand PR creation before cleanup
+                changed_files = await asyncio.to_thread(get_changed_files_map, repo_dir)
+                self._changed_files_path(job_id).write_text(json.dumps(changed_files, indent=2), encoding="utf-8")
+
+                pr_preview = {
+                    "can_create_live_pr": (not is_demo) and bool(changed_files),
+                    "branch_name": f"auto-investigator/fix-{job_id[:8]}",
+                    "title": build_pr_title(report),
+                    "body": build_pr_body(report),
+                    "files": sorted(changed_files.keys()),
+                }
+
+                # Optional autonomous PR creation if explicitly requested with a GitHub token
+                effective_gh_token = (github_token or settings.github_token or "").strip()
+                if auto_create_pr and not is_demo and changed_files and effective_gh_token:
+                    await self.broadcast_event(job_id, "VERIFYING", "Opening GitHub Pull Request...", 92, report=report)
+                    try:
+                        pr_res = await create_pull_request(
+                            repo_url=normalized_url,
+                            github_token=effective_gh_token,
+                            changed_files=changed_files,
+                            title=pr_preview["title"],
+                            body=pr_preview["body"],
+                            branch_name=pr_preview["branch_name"],
+                        )
+                        report.pull_request = pr_res
+                    except Exception as pr_exc:
+                        report.llm_warning = (
+                            f"{report.llm_warning} | Auto-PR failed: {pr_exc}"
+                            if report.llm_warning
+                            else f"Auto-PR failed: {pr_exc}"
+                        )
+
+                # 4. Package downloadable bundle
+                await self.broadcast_event(
+                    job_id,
+                    "VERIFYING",
+                    "Packaging investigation report, tests, and patch bundle...",
+                    95,
+                    report=report,
+                    pr_preview=pr_preview,
+                )
+                await asyncio.to_thread(self._package_bundle, job_id, report)
+
+                await self.broadcast_event(
+                    job_id,
+                    "COMPLETED",
+                    "Investigation complete!",
+                    100,
+                    report=report,
+                    download_url=f"/api/job/{job_id}/download",
+                    pr_preview=pr_preview,
+                )
+            except Exception as exc:
+                await self.broadcast_event(
+                    job_id,
+                    "FAILED",
+                    f"Investigation failed: {exc}",
+                    0,
+                    error=str(exc),
+                )
+            finally:
+                await asyncio.to_thread(safe_rmtree, repo_dir)
 
     async def create_pr_for_job(
         self,
@@ -429,7 +474,7 @@ class JobManager:
         transport=None,
     ) -> PullRequestResult:
         job = self.get_job(job_id)
-        if not job or not job.get("report"):
+        if not job or job.get("status") != "COMPLETED" or not job.get("report"):
             raise KeyError("Completed investigation job not found.")
 
         report = InvestigationReport.model_validate(job["report"])
@@ -444,15 +489,30 @@ class JobManager:
 
         token = (github_token or settings.github_token or "").strip()
         branch_name = f"auto-investigator/fix-{job_id[:8]}"
-        pr_res = await create_pull_request(
-            repo_url=report.repo_url,
-            github_token=token,
-            changed_files=changed_files,
-            title=(title or build_pr_title(report)).strip(),
-            body=(body or build_pr_body(report)).strip(),
-            branch_name=branch_name,
-            transport=transport,
-        )
+        try:
+            pr_res = await create_pull_request(
+                repo_url=report.repo_url,
+                github_token=token,
+                changed_files=changed_files,
+                title=(title or build_pr_title(report)).strip(),
+                body=(body or build_pr_body(report)).strip(),
+                branch_name=branch_name,
+                transport=transport,
+            )
+        except RuntimeError as exc:
+            if "422" in str(exc) and "already exists" in str(exc).lower():
+                retry_branch = f"{branch_name}-{int(time.time()) % 10000}"
+                pr_res = await create_pull_request(
+                    repo_url=report.repo_url,
+                    github_token=token,
+                    changed_files=changed_files,
+                    title=(title or build_pr_title(report)).strip(),
+                    body=(body or build_pr_body(report)).strip(),
+                    branch_name=retry_branch,
+                    transport=transport,
+                )
+            else:
+                raise
 
         # Persist updated PR link onto the job record
         report.pull_request = pr_res

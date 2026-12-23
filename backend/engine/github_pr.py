@@ -1,6 +1,7 @@
 import asyncio
 import base64
 from typing import Dict, Optional
+from urllib.parse import quote
 import httpx
 
 from engine.models import InvestigationReport, PullRequestResult
@@ -150,8 +151,9 @@ async def create_pull_request(
         # 6. Commit each changed/new file onto the new branch via Contents API
         for rel_path, content in sorted(changed_files.items()):
             clean_path = rel_path.lstrip("/")
+            encoded_path = quote(clean_path, safe="/")
             existing = await client.get(
-                f"/repos/{head_owner}/{repo}/contents/{clean_path}",
+                f"/repos/{head_owner}/{repo}/contents/{encoded_path}",
                 params={"ref": branch_name},
             )
             file_sha = existing.json().get("sha") if existing.status_code == 200 else None
@@ -163,7 +165,7 @@ async def create_pull_request(
             if file_sha:
                 payload["sha"] = file_sha
 
-            put_resp = await client.put(f"/repos/{head_owner}/{repo}/contents/{clean_path}", json=payload)
+            put_resp = await client.put(f"/repos/{head_owner}/{repo}/contents/{encoded_path}", json=payload)
             if put_resp.status_code not in (200, 201):
                 raise RuntimeError(
                     f"Failed to commit '{clean_path}' ({put_resp.status_code}): {put_resp.text[:300]}"
