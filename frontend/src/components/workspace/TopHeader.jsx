@@ -139,7 +139,14 @@ export default function TopHeader({
       </div>
 
       {/* Search Input */}
-      <div className="flex-1 max-w-md relative hidden lg:block">
+      <div
+        className="flex-1 max-w-md relative hidden lg:block"
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget)) {
+            setIsSearchOpen(false);
+          }
+        }}
+      >
         <Search
           className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
           strokeWidth={1.75}
@@ -147,12 +154,13 @@ export default function TopHeader({
         <input
           ref={searchInputRef}
           type="text"
+          aria-label="Search classes, bugs, tests, files"
+          aria-expanded={isSearchOpen}
           value={searchQuery}
           onChange={(e) => onSearchChange(e.target.value)}
           onFocus={() => setIsSearchOpen(true)}
-          onBlur={() => setTimeout(() => setIsSearchOpen(false), 180)}
           placeholder="Search classes, bugs, tests, files"
-          className="w-full h-9 pl-9 pr-12 text-[14px] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] focus:bg-[var(--bg-surface)] focus:border-[var(--accent)] rounded-[8px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none transition-colors"
+          className="w-full h-9 pl-9 pr-12 text-[14px] bg-[var(--bg-subtle)] border border-[var(--border-strong)] focus:bg-[var(--bg-surface)] focus:border-[var(--accent)] rounded-[8px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors"
         />
         <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1 pointer-events-none">
           <Keycap>/</Keycap>

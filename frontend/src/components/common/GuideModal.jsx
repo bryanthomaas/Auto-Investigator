@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BookOpen, Check, Cpu, KeyRound, Sparkles, X } from 'lucide-react';
+import useDialogFocus from '../../hooks/useDialogFocus';
 import { Button, Badge } from '../ui/primitives';
 
 const WORKFLOW_STEPS = [
@@ -65,6 +66,9 @@ const COMPARISON_ROWS = [
 
 export default function GuideModal({ isOpen, onClose, onOpenKeys }) {
   const [tab, setTab] = useState('workflow'); // 'workflow' | 'glossary' | 'modes'
+  const dialogRef = useRef(null);
+
+  useDialogFocus(isOpen, dialogRef);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -87,6 +91,8 @@ export default function GuideModal({ isOpen, onClose, onOpenKeys }) {
       aria-label="Auto-Investigator Guide"
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         className="modal-enter w-full max-w-5xl bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-[16px] shadow-float flex flex-col overflow-hidden max-h-[84vh]"
         onClick={(e) => e.stopPropagation()}
       >
@@ -97,7 +103,11 @@ export default function GuideModal({ isOpen, onClose, onOpenKeys }) {
             <h2 className="text-[19px] font-semibold text-[var(--text-primary)]">Guide</h2>
           </div>
 
-          <div className="inline-flex bg-[var(--bg-canvas)] p-1 rounded-[9px] border border-[var(--border-hairline)] text-[13.5px]">
+          <div
+            role="tablist"
+            aria-label="Guide sections"
+            className="inline-flex bg-[var(--bg-canvas)] p-1 rounded-[9px] border border-[var(--border-hairline)] text-[13.5px]"
+          >
             {[
               { id: 'workflow', label: 'How it works' },
               { id: 'glossary', label: 'Glossary' },
@@ -106,10 +116,12 @@ export default function GuideModal({ isOpen, onClose, onOpenKeys }) {
               <button
                 key={item.id}
                 type="button"
+                role="tab"
+                aria-selected={tab === item.id}
                 onClick={() => setTab(item.id)}
                 className={`px-3.5 py-1.5 rounded-[7px] font-medium transition-colors whitespace-nowrap ${
                   tab === item.id
-                    ? 'bg-[var(--accent)] text-white font-semibold shadow-card'
+                    ? 'bg-[var(--cta-bg)] text-[var(--cta-ink)] font-semibold shadow-card'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import axios from 'axios';
 import { X, Sparkles, Send, Loader2, ArrowUpRight } from 'lucide-react';
 import MarkdownViewer from './MarkdownViewer';
+import useDialogFocus from '../../hooks/useDialogFocus';
 import { useToast } from '../../context/ToastContext';
 import { Button, Badge } from '../ui/primitives';
 
@@ -14,6 +15,7 @@ export default function AskCodebaseDrawer({
   apiKey,
   onOpenKeys,
   onJumpToClass,
+  onJumpToFile,
 }) {
   const { showToast } = useToast();
   const [rendered, setRendered] = useState(false);
@@ -22,6 +24,9 @@ export default function AskCodebaseDrawer({
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const scrollRef = useRef(null);
+  const panelRef = useRef(null);
+
+  useDialogFocus(isOpen && rendered, panelRef);
 
   // Smooth Emil Kowalski drawer enter/exit transitions (transform 380ms --ease-drawer)
   useEffect(() => {
@@ -46,7 +51,8 @@ export default function AskCodebaseDrawer({
 
   useEffect(() => {
     const el = scrollRef.current;
-    if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: reduced ? 'auto' : 'smooth' });
   }, [messages, loading]);
 
   if (!rendered) return null;
@@ -88,6 +94,7 @@ export default function AskCodebaseDrawer({
       const status = err.response?.status;
       const detail = err.response?.data?.detail || 'Gemini request failed.';
       setMessages((prev) => prev.slice(0, -1));
+      setInput(q);
       showToast({
         title: status === 400 ? 'Gemini API key required' : 'Ask AI unavailable',
         message: detail,
@@ -111,6 +118,8 @@ export default function AskCodebaseDrawer({
       aria-label="Ask the Codebase"
     >
       <div
+        ref={panelRef}
+        tabIndex={-1}
         data-open={openState}
         className="drawer-panel w-full max-w-xl h-full bg-[var(--bg-surface)] border-l border-[var(--border-strong)] shadow-float flex flex-col"
         onClick={(e) => e.stopPropagation()}
@@ -119,7 +128,7 @@ export default function AskCodebaseDrawer({
         <div className="px-5 py-4 border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-[10px] bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center text-[var(--accent)]">
-              <Sparkles className="w-4.5 h-4.5" strokeWidth={2} />
+              <Sparkles className="w-[18px] h-[18px]" strokeWidth={2} />
             </div>
             <div>
               <div className="flex items-center gap-2">
@@ -172,7 +181,7 @@ export default function AskCodebaseDrawer({
                 key={idx}
                 className={`step-reveal rounded-[12px] p-4 ${
                   msg.role === 'user'
-                    ? 'bg-[var(--accent)] text-white ml-8'
+                    ? 'bg-[var(--cta-bg)] text-[var(--cta-ink)] ml-8'
                     : 'bg-[var(--bg-subtle)] border border-[var(--border-hairline)] mr-2 space-y-3'
                 }`}
               >
@@ -189,7 +198,14 @@ export default function AskCodebaseDrawer({
                             key={ci}
                             type="button"
                             onClick={() => {
-                              if (onJumpToClass) onJumpToClass(c.class_name);
+                              const isJava = (c.file_path || '').endsWith('.java');
+                              if (isJava && onJumpToClass) {
+                                onJumpToClass(c.file_path || c.class_name);
+                              } else if (c.file_path && onJumpToFile) {
+                                onJumpToFile(c.file_path);
+                              } else if (onJumpToClass) {
+                                onJumpToClass(c.class_name);
+                              }
                               onClose();
                             }}
                             className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-[var(--bg-surface)] border border-[var(--accent-border)] text-[12px] font-mono text-[var(--accent-ink)] hover:bg-[var(--accent-soft)]"
@@ -229,10 +245,11 @@ export default function AskCodebaseDrawer({
         >
           <input
             type="text"
+            aria-label="Ask a question about this repository"
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder="Ask about a class, bug, test failure, or refactor..."
-            className="flex-1 h-10 px-3.5 text-[14px] bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-[9px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+            className="flex-1 h-10 px-3.5 text-[14px] bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-[9px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)]"
           />
           <Button type="submit" variant="primary" size="md" disabled={loading || !input.trim()}>
             <Send className="w-4 h-4" strokeWidth={2} />

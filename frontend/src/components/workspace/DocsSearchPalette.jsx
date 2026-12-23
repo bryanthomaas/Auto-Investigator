@@ -37,7 +37,7 @@ export default function DocsSearchPalette({
       if (cls.name.toLowerCase().includes(q) || cls.file_path.toLowerCase().includes(q)) {
         out.push({
           sectionId: 'classes',
-          className: cls.name,
+          classTarget: cls.file_path || cls.name,
           title: cls.name,
           icon: Workflow,
           snippet: `${cls.file_path} · ${cls.methods?.length || 0} methods`,
@@ -101,7 +101,12 @@ export default function DocsSearchPalette({
           <span>{searchQuery ? `${results.length} results` : 'Search investigation'}</span>
         </div>
         {onClose && (
-          <button onClick={onClose} className="p-0.5 hover:text-[var(--text-primary)]">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close search results"
+            className="p-0.5 hover:text-[var(--text-primary)]"
+          >
             <X className="w-3.5 h-3.5" strokeWidth={1.75} />
           </button>
         )}
@@ -117,7 +122,7 @@ export default function DocsSearchPalette({
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
                   onSelectSection(res.sectionId);
-                  if (res.className && onSelectClass) onSelectClass(res.className);
+                  if (res.classTarget && onSelectClass) onSelectClass(res.classTarget);
                   if (onClose) onClose();
                 }}
                 className="w-full text-left px-3 py-2 rounded-[8px] hover:bg-[var(--bg-subtle)] transition-colors flex items-center gap-2.5 group"

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
 import {
   Check,
@@ -52,15 +52,17 @@ function collectAllDirPaths(nodes, out = []) {
   return out;
 }
 
-export default function FileTreeExplorer({ jobId, fileTree = [], globalSearch = '' }) {
+export default function FileTreeExplorer({ jobId, fileTree = [], globalSearch = '', initialFile = null }) {
   const [localFilter, setLocalFilter] = useState('');
+  const deferredLocalFilter = useDeferredValue(localFilter);
+  const deferredGlobalSearch = useDeferredValue(globalSearch);
   const [expandedDirs, setExpandedDirs] = useState({});
   const [selectedPath, setSelectedPath] = useState(null);
   const [fileCache, setFileCache] = useState({});
   const [loadingPath, setLoadingPath] = useState(null);
   const [copied, setCopied] = useState(false);
 
-  const query = (localFilter || globalSearch).trim().toLowerCase();
+  const query = (deferredLocalFilter || deferredGlobalSearch).trim().toLowerCase();
 
   const filteredPaths = useMemo(() => {
     if (!query) return fileTree;
@@ -84,16 +86,33 @@ export default function FileTreeExplorer({ jobId, fileTree = [], globalSearch = 
     setExpandedDirs((prev) => (Object.keys(prev).length ? prev : initial));
   }, [treeNodes]);
 
+  // Open explicitly requested file (e.g. from dependency row or Ask AI citation)
+  useEffect(() => {
+    if (!initialFile) return;
+    const parts = initialFile.split('/').filter(Boolean);
+    if (parts.length > 1) {
+      const next = {};
+      let acc = '';
+      parts.slice(0, -1).forEach((p) => {
+        acc = acc ? `${acc}/${p}` : p;
+        next[acc] = true;
+      });
+      setExpandedDirs((prev) => ({ ...prev, ...next }));
+    }
+    openFile(initialFile);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialFile]);
+
   // Auto-select first interesting file (pom.xml, README, or first .java)
   useEffect(() => {
-    if (selectedPath || !filteredPaths.length) return;
+    if (selectedPath || initialFile || !filteredPaths.length) return;
     const preferred =
       filteredPaths.find((p) => p.endsWith('pom.xml') || p.endsWith('build.gradle')) ||
       filteredPaths.find((p) => p.endsWith('.java')) ||
       filteredPaths[0];
     if (preferred) openFile(preferred);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filteredPaths]);
+  }, [filteredPaths, initialFile]);
 
   const openFile = async (relPath) => {
     setSelectedPath(relPath);
@@ -139,6 +158,7 @@ export default function FileTreeExplorer({ jobId, fileTree = [], globalSearch = 
           <div key={node.path}>
             <button
               type="button"
+              aria-expanded={isOpen}
               onClick={() => toggleDir(node.path)}
               style={{ paddingLeft: `${depth * 14 + 10}px` }}
               className="w-full py-1.5 pr-3 flex items-center gap-1.5 text-left text-[13.5px] font-mono text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] rounded-[6px] transition-colors"
@@ -187,7 +207,7 @@ export default function FileTreeExplorer({ jobId, fileTree = [], globalSearch = 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
       {/* Left: Collapsible Folder Tree */}
-      <Card className="lg:col-span-4 flex flex-col overflow-hidden border-[var(--border-strong)] h-[680px]">
+      <Card className="lg:col-span-4 min-w-0 flex flex-col overflow-hidden border-[var(--border-strong)] h-[680px]">
         <div className="p-3.5 bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)] space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[14px] font-semibold text-[var(--text-primary)]">
@@ -218,10 +238,11 @@ export default function FileTreeExplorer({ jobId, fileTree = [], globalSearch = 
             />
             <input
               type="text"
+              aria-label="Filter files or folders"
               value={localFilter}
               onChange={(e) => setLocalFilter(e.target.value)}
               placeholder="Filter files or folders"
-              className="w-full h-8 pl-8 pr-3 text-[13px] bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-[7px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+              className="w-full h-8 pl-8 pr-3 text-[13px] bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-[7px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)]"
             />
           </div>
         </div>
@@ -238,7 +259,7 @@ export default function FileTreeExplorer({ jobId, fileTree = [], globalSearch = 
       </Card>
 
       {/* Right: Line-Numbered JetBrains Mono File Viewer */}
-      <Card className="lg:col-span-8 flex flex-col overflow-hidden border-[var(--border-strong)] h-[680px]">
+      <Card className="lg:col-span-8 min-w-0 flex flex-col overflow-hidden border-[var(--border-strong)] h-[680px]">
         <div className="px-4 py-3 bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2">
           <div className="font-mono text-[13.5px] font-semibold text-[var(--text-primary)] truncate">
             {selectedPath || 'Select a file from the tree'}

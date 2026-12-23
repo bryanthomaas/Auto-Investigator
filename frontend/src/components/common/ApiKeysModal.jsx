@@ -1,6 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { KeyRound, Lock, Sparkles, Trash2, X, Check } from 'lucide-react';
+import axios from 'axios';
+import { KeyRound, Loader2, Lock, Sparkles, Trash2, X, Check } from 'lucide-react';
+import useDialogFocus from '../../hooks/useDialogFocus';
+import { useToast } from '../../context/ToastContext';
 import { Button, Badge } from '../ui/primitives';
 
 export default function ApiKeysModal({
@@ -13,16 +16,23 @@ export default function ApiKeysModal({
   serverGeminiConfigured = false,
   serverGithubConfigured = false,
 }) {
+  const { showToast } = useToast();
+  const dialogRef = useRef(null);
   const [draftGemini, setDraftGemini] = useState('');
   const [editingGemini, setEditingGemini] = useState(false);
+  const [validatingGemini, setValidatingGemini] = useState(false);
+  const [geminiError, setGeminiError] = useState('');
 
   const [draftGithub, setDraftGithub] = useState('');
   const [editingGithub, setEditingGithub] = useState(false);
+
+  useDialogFocus(isOpen, dialogRef);
 
   useEffect(() => {
     if (!isOpen) return;
     setDraftGemini('');
     setDraftGithub('');
+    setGeminiError('');
     setEditingGemini(!apiKey);
     setEditingGithub(!githubToken);
 
@@ -35,12 +45,39 @@ export default function ApiKeysModal({
 
   if (!isOpen) return null;
 
-  const commitGemini = (raw) => {
+  const commitGemini = async (raw) => {
     const clean = (raw || '').trim().replace(/\s+/g, '');
-    if (!clean) return;
-    onSaveApiKey(clean);
-    setDraftGemini('');
-    setEditingGemini(false);
+    if (!clean || validatingGemini) return;
+    setGeminiError('');
+    setValidatingGemini(true);
+    try {
+      const res = await axios.post('/api/gemini/validate', { api_key: clean });
+      if (res.data?.valid) {
+        onSaveApiKey(clean, { verified: true, message: res.data.message });
+        setDraftGemini('');
+        setEditingGemini(false);
+      } else {
+        const msg = res.data?.message || 'Gemini API key could not be verified.';
+        setGeminiError(msg);
+        showToast({
+          title: 'Gemini API key rejected',
+          message: msg,
+          tone: 'error',
+          duration: 5000,
+        });
+      }
+    } catch (err) {
+      const msg = err.response?.data?.detail || 'Could not reach backend to verify Gemini key.';
+      setGeminiError(msg);
+      showToast({
+        title: 'Key verification failed',
+        message: msg,
+        tone: 'error',
+        duration: 5000,
+      });
+    } finally {
+      setValidatingGemini(false);
+    }
   };
 
   const commitGithub = (raw) => {
@@ -63,6 +100,8 @@ export default function ApiKeysModal({
       aria-label="API Credentials"
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         className="modal-enter w-full max-w-lg bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-[16px] shadow-float overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
@@ -91,18 +130,19 @@ export default function ApiKeysModal({
         {/* Body */}
         <div className="p-6 space-y-5">
           <div className="p-3.5 rounded-[10px] bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[13.5px] text-[var(--text-secondary)] leading-[1.55]">
-            <strong className="text-[var(--accent-ink)] font-semibold">Privacy lock:</strong> Keys stay in your browser
-            only and lock immediately into asterisks once saved — never shown in plain text anywhere in the app.
+            <strong className="text-[var(--accent-ink)] font-semibold">Privacy lock:</strong> Keys stay in browser
+            session storage (cleared when closed), are verified on save, and lock immediately into asterisks — never
+            shown in plain text anywhere in the app.
           </div>
 
           {/* Gemini Key Section */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <label className="text-[14px] font-semibold text-[var(--text-primary)]">
+              <label htmlFor="gemini-api-key-input" className="text-[14px] font-semibold text-[var(--text-primary)]">
                 Gemini API Key
               </label>
               <span className="text-[12.5px] text-[var(--text-muted)]">
-                {serverGeminiConfigured ? 'Server default active' : 'Unlocks AI Mode'}
+                {serverGeminiConfigured ? 'Server default active' : 'Session only · unlocks AI Mode'}
               </span>
             </div>
 
@@ -110,9 +150,7 @@ export default function ApiKeysModal({
               <div className="h-11 px-3.5 rounded-[9px] bg-[var(--bg-subtle)] border border-[var(--accent-border)] flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 text-[14px] font-mono text-[var(--text-primary)] select-none">
                   <Lock className="w-4 h-4 text-[var(--accent)] flex-shrink-0" strokeWidth={2} />
-                  <span tracking-widest="true" className="tracking-[0.2em]">
-                    ••••••••••••••
-                  </span>
+                  <span className="tracking-[0.2em]">••••••••••••••</span>
                   <Badge tone="accent">Locked</Badge>
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -127,7 +165,7 @@ export default function ApiKeysModal({
                   <button
                     type="button"
                     onClick={() => {
-                      onSaveApiKey('');
+                      onSaveApiKey('', { silent: true });
                       setEditingGemini(true);
                     }}
                     className="p-1.5 rounded-[7px] text-[var(--negative-ink)] hover:bg-[var(--negative-soft)]"
@@ -139,40 +177,53 @@ export default function ApiKeysModal({
                 </div>
               </div>
             ) : (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  commitGemini(draftGemini);
-                }}
-                className="flex gap-2"
-              >
-                <input
-                  type="password"
-                  value={draftGemini}
-                  onChange={(e) => setDraftGemini(e.target.value)}
-                  onPaste={(e) => {
-                    const pasted = e.clipboardData.getData('text');
-                    if (pasted && pasted.trim().length >= 10) {
-                      e.preventDefault();
-                      commitGemini(pasted);
-                    }
+              <div className="space-y-2">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    commitGemini(draftGemini);
                   }}
-                  placeholder="Paste AIza... key (locks automatically)"
-                  className="flex-1 h-10 px-3.5 text-[13.5px] font-mono bg-[var(--bg-subtle)] border border-[var(--border-strong)] rounded-[9px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
-                  autoComplete="new-password"
-                />
-                <Button type="submit" variant="primary" size="md" disabled={!draftGemini.trim()}>
-                  <Check className="w-4 h-4" />
-                  <span>Lock</span>
-                </Button>
-              </form>
+                  className="flex gap-2"
+                >
+                  <input
+                    id="gemini-api-key-input"
+                    type="password"
+                    value={draftGemini}
+                    onChange={(e) => {
+                      setDraftGemini(e.target.value);
+                      if (geminiError) setGeminiError('');
+                    }}
+                    onPaste={(e) => {
+                      const pasted = e.clipboardData.getData('text');
+                      if (pasted && pasted.trim().length >= 10) {
+                        e.preventDefault();
+                        setDraftGemini(pasted.trim());
+                        commitGemini(pasted);
+                      }
+                    }}
+                    placeholder="Paste AIza... key (verifies & locks automatically)"
+                    disabled={validatingGemini}
+                    className="flex-1 h-10 px-3.5 text-[13.5px] font-mono bg-[var(--bg-subtle)] border border-[var(--border-strong)] rounded-[9px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)]"
+                    autoComplete="new-password"
+                  />
+                  <Button type="submit" variant="primary" size="md" disabled={validatingGemini || !draftGemini.trim()}>
+                    {validatingGemini ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                    <span>{validatingGemini ? 'Checking' : 'Lock'}</span>
+                  </Button>
+                </form>
+                {geminiError && (
+                  <p role="alert" className="text-[13px] font-medium text-[var(--negative-ink)]">
+                    {geminiError}
+                  </p>
+                )}
+              </div>
             )}
           </div>
 
           {/* GitHub Token Section */}
           <div className="space-y-2 pt-2 border-t border-[var(--border-hairline)]">
             <div className="flex items-center justify-between">
-              <label className="text-[14px] font-semibold text-[var(--text-primary)]">
+              <label htmlFor="github-pat-input" className="text-[14px] font-semibold text-[var(--text-primary)]">
                 GitHub Personal Access Token
               </label>
               <span className="text-[12.5px] text-[var(--text-muted)]">
@@ -219,6 +270,7 @@ export default function ApiKeysModal({
                 className="flex gap-2"
               >
                 <input
+                  id="github-pat-input"
                   type="password"
                   value={draftGithub}
                   onChange={(e) => setDraftGithub(e.target.value)}
@@ -230,7 +282,7 @@ export default function ApiKeysModal({
                     }
                   }}
                   placeholder="Paste ghp_... token (locks automatically)"
-                  className="flex-1 h-10 px-3.5 text-[13.5px] font-mono bg-[var(--bg-subtle)] border border-[var(--border-strong)] rounded-[9px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+                  className="flex-1 h-10 px-3.5 text-[13.5px] font-mono bg-[var(--bg-subtle)] border border-[var(--border-strong)] rounded-[9px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)]"
                   autoComplete="new-password"
                 />
                 <Button type="submit" variant="secondary" size="md" disabled={!draftGithub.trim()}>

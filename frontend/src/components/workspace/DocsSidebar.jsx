@@ -24,13 +24,15 @@ export default function DocsSidebar({ activeSection, onSelectSection, report }) 
     <aside className="w-[248px] flex-shrink-0 bg-[var(--bg-sidebar)] border-r border-[var(--border-hairline)] flex flex-col h-full overflow-y-auto">
       <div className="px-4 pt-5 pb-2.5 text-[12.5px] font-semibold text-[var(--text-muted)]">Workspace</div>
 
-      <nav className="px-2.5 space-y-1">
+      <nav aria-label="Workspace navigation" className="px-2.5 space-y-1">
         {navItems.map((item) => {
           const Icon = item.icon;
           const isActive = activeSection === item.id;
           return (
             <button
               key={item.id}
+              type="button"
+              aria-current={isActive ? 'page' : undefined}
               onClick={() => onSelectSection(item.id)}
               className={`pressable w-full h-10 px-3 rounded-[9px] flex items-center justify-between text-[14.5px] transition-colors border ${
                 isActive

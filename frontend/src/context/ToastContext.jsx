@@ -50,7 +50,7 @@ function ToastItem({ toast, onDismiss }) {
       className="toast-item pointer-events-auto w-[370px] max-w-[92vw] rounded-[12px] bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-float px-4 py-3.5 flex items-start gap-3"
     >
       <div className={`mt-0.5 flex-shrink-0 ${iconColor}`}>
-        <Icon className="w-4.5 h-4.5" strokeWidth={2} />
+        <Icon className="w-[18px] h-[18px]" strokeWidth={2} />
       </div>
 
       <div className="flex-1 min-w-0 space-y-1.5">

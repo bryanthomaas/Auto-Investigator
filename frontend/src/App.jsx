@@ -1,10 +1,17 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useRef, useCallback } from 'react';
 import axios from 'axios';
 import LandingPage from './components/landing/LandingPage';
-import LiveProgress from './components/progress/LiveProgress';
-import DocsWorkspace from './components/workspace/DocsWorkspace';
-import ApiKeysModal from './components/common/ApiKeysModal';
 import { useToast } from './context/ToastContext';
+
+const LiveProgress = lazy(() => import('./components/progress/LiveProgress'));
+const DocsWorkspace = lazy(() => import('./components/workspace/DocsWorkspace'));
+const ApiKeysModal = lazy(() => import('./components/common/ApiKeysModal'));
+
+const ViewFallback = () => (
+  <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-muted)] flex items-center justify-center font-mono text-[13.5px]">
+    Loading workspace...
+  </div>
+);
 
 export default function App() {
   const { showToast } = useToast();
@@ -27,7 +34,16 @@ export default function App() {
 
   const [savedApiKey, setSavedApiKey] = useState(() => {
     try {
-      return (localStorage.getItem('user_gemini_api_key') || '').trim();
+      const sessionVal = (sessionStorage.getItem('user_gemini_api_key') || '').trim();
+      if (sessionVal) return sessionVal;
+      // Migrate any legacy localStorage entry into sessionStorage and clear localStorage
+      const legacyVal = (localStorage.getItem('user_gemini_api_key') || '').trim();
+      if (legacyVal) {
+        sessionStorage.setItem('user_gemini_api_key', legacyVal);
+        localStorage.removeItem('user_gemini_api_key');
+        return legacyVal;
+      }
+      return '';
     } catch {
       return '';
     }
@@ -52,19 +68,22 @@ export default function App() {
   const hasGemini = Boolean(savedApiKey || health?.gemini_configured);
 
   const handleSaveApiKey = useCallback(
-    (nextKey) => {
+    (nextKey, meta = {}) => {
       const clean = (nextKey || '').trim().replace(/\s+/g, '');
       setSavedApiKey(clean);
       try {
-        if (clean) localStorage.setItem('user_gemini_api_key', clean);
-        else localStorage.removeItem('user_gemini_api_key');
+        localStorage.removeItem('user_gemini_api_key');
+        if (clean) sessionStorage.setItem('user_gemini_api_key', clean);
+        else sessionStorage.removeItem('user_gemini_api_key');
       } catch {
         /* ignore */
       }
-      if (clean) {
+      if (clean && !meta.silent) {
         showToast({
-          title: 'AI Mode activated',
-          message: 'Gemini API key locked with asterisks. AI features are now unlocked.',
+          title: meta.verified ? 'AI Mode verified & activated' : 'AI Mode activated',
+          message:
+            meta.message ||
+            'Gemini API key locked for this session with asterisks. AI features are now unlocked.',
           tone: 'positive',
           duration: 4000,
         });
@@ -109,8 +128,10 @@ export default function App() {
       if (eventSourceRef.current) eventSourceRef.current.close();
       const eventSource = new EventSource(`/api/job/${id}/events`);
       eventSourceRef.current = eventSource;
+      let errCount = 0;
 
       eventSource.onmessage = (event) => {
+        errCount = 0;
         try {
           applyJobPayload(JSON.parse(event.data), eventSource);
         } catch (e) {
@@ -119,10 +140,22 @@ export default function App() {
       };
 
       eventSource.onerror = () => {
+        errCount += 1;
         axios
           .get(`/api/job/${id}`)
           .then((res) => applyJobPayload(res.data, eventSource))
-          .catch(() => {});
+          .catch((err) => {
+            const code = err.response?.status;
+            if (code === 404 || errCount >= 3) {
+              eventSource.close();
+              setStatus('FAILED');
+              setError(
+                code === 404
+                  ? 'Investigation session expired or backend restarted. Please retry.'
+                  : 'Lost connection to the backend server while streaming progress.'
+              );
+            }
+          });
       };
     },
     [applyJobPayload]
@@ -166,11 +199,14 @@ export default function App() {
     setViewState('WORKSPACE');
   }, []);
 
-  const handlePrCreated = (prResult) => {
-    setReport((prev) => (prev ? { ...prev, pull_request: prResult } : prev));
-  };
+  const handleOpenKeys = useCallback(() => setKeysModalOpen(true), []);
+  const handleCloseKeys = useCallback(() => setKeysModalOpen(false), []);
 
-  const handleReset = () => {
+  const handlePrCreated = useCallback((prResult) => {
+    setReport((prev) => (prev ? { ...prev, pull_request: prResult } : prev));
+  }, []);
+
+  const handleReset = useCallback(() => {
     if (eventSourceRef.current) {
       eventSourceRef.current.close();
       eventSourceRef.current = null;
@@ -186,7 +222,7 @@ export default function App() {
     setReport(null);
     setToolTrace([]);
     setPrPreview(null);
-  };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -197,51 +233,59 @@ export default function App() {
   return (
     <>
       {viewState === 'WORKSPACE' && report ? (
-        <DocsWorkspace
-          jobId={jobId}
-          report={report}
-          prPreview={prPreview}
-          downloadUrl={downloadUrl}
-          apiKey={savedApiKey}
-          hasGemini={hasGemini}
-          defaultGithubToken={savedGithubToken}
-          onOpenKeys={() => setKeysModalOpen(true)}
-          onPrCreated={handlePrCreated}
-          onReset={handleReset}
-        />
+        <Suspense fallback={<ViewFallback />}>
+          <DocsWorkspace
+            jobId={jobId}
+            report={report}
+            prPreview={prPreview}
+            downloadUrl={downloadUrl}
+            apiKey={savedApiKey}
+            hasGemini={hasGemini}
+            defaultGithubToken={savedGithubToken}
+            onOpenKeys={handleOpenKeys}
+            onPrCreated={handlePrCreated}
+            onReset={handleReset}
+          />
+        </Suspense>
       ) : viewState === 'PROCESSING' ? (
-        <LiveProgress
-          repoTarget={repoTarget}
-          status={status}
-          progress={progress}
-          message={message}
-          error={error}
-          toolTrace={toolTrace}
-          hasGemini={hasGemini}
-          readyToOpen={Boolean(status === 'COMPLETED' && report)}
-          onReadyForWorkspace={handleReadyForWorkspace}
-          onRetry={handleReset}
-        />
+        <Suspense fallback={<ViewFallback />}>
+          <LiveProgress
+            repoTarget={repoTarget}
+            status={status}
+            progress={progress}
+            message={message}
+            error={error}
+            toolTrace={toolTrace}
+            hasGemini={hasGemini}
+            readyToOpen={Boolean(status === 'COMPLETED' && report)}
+            onReadyForWorkspace={handleReadyForWorkspace}
+            onRetry={handleReset}
+          />
+        </Suspense>
       ) : (
         <LandingPage
           onSubmit={startJob}
           loading={isSubmitting}
           hasGemini={hasGemini}
           apiKeyLocked={Boolean(savedApiKey)}
-          onOpenKeys={() => setKeysModalOpen(true)}
+          onOpenKeys={handleOpenKeys}
         />
       )}
 
-      <ApiKeysModal
-        isOpen={keysModalOpen}
-        onClose={() => setKeysModalOpen(false)}
-        apiKey={savedApiKey}
-        onSaveApiKey={handleSaveApiKey}
-        githubToken={savedGithubToken}
-        onSaveGithubToken={handleSaveGithubToken}
-        serverGeminiConfigured={Boolean(health?.gemini_configured)}
-        serverGithubConfigured={Boolean(health?.github_configured)}
-      />
+      {keysModalOpen && (
+        <Suspense fallback={null}>
+          <ApiKeysModal
+            isOpen={keysModalOpen}
+            onClose={handleCloseKeys}
+            apiKey={savedApiKey}
+            onSaveApiKey={handleSaveApiKey}
+            githubToken={savedGithubToken}
+            onSaveGithubToken={handleSaveGithubToken}
+            serverGeminiConfigured={Boolean(health?.gemini_configured)}
+            serverGithubConfigured={Boolean(health?.github_configured)}
+          />
+        </Suspense>
+      )}
     </>
   );
 }

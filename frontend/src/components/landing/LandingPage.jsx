@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { Suspense, lazy, useState, useRef } from 'react';
 import {
   ArrowRight,
   BookOpen,
@@ -13,9 +13,10 @@ import {
   Sun,
 } from 'lucide-react';
 import AutoDocLogo from '../common/AutoDocLogo';
-import GuideModal from '../common/GuideModal';
 import { useTheme } from '../../context/ThemeContext';
 import { Button, Card, Badge } from '../ui/primitives';
+
+const GuideModal = lazy(() => import('../common/GuideModal'));
 
 // Real public Java GitHub repositories only (no fake local demo fixture)
 const SAMPLE_REPOS = [
@@ -159,7 +160,7 @@ export default function LandingPage({
       <main className="flex-1 flex items-center">
         <div className="max-w-[1440px] w-full mx-auto px-6 md:px-10 py-10 lg:py-14 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-center">
           {/* Left Column: High-Focus Action & Complete Description */}
-          <div className="lg:col-span-6 space-y-7 panel-enter">
+          <div className="lg:col-span-6 min-w-0 space-y-7 panel-enter">
             <div className="space-y-4">
               <h1 className="text-[42px] sm:text-[54px] leading-[1.06] tracking-[-0.035em] font-bold text-[var(--text-primary)]">
                 Investigate Java repos{' '}
@@ -187,6 +188,7 @@ export default function LandingPage({
                   <input
                     ref={inputRef}
                     type="text"
+                    aria-label="GitHub repository URL"
                     value={repoUrl}
                     onChange={(e) => {
                       setRepoUrl(e.target.value);
@@ -194,7 +196,7 @@ export default function LandingPage({
                       if (error) setError(null);
                     }}
                     placeholder="https://github.com/owner/repository"
-                    className="w-full h-12 pl-10 pr-4 text-[14.5px] font-mono font-medium bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] rounded-[10px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] shadow-card focus:border-[var(--accent)] focus:outline-none transition-colors"
+                    className="w-full h-12 pl-10 pr-4 text-[14.5px] font-mono font-medium bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] rounded-[10px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] shadow-card focus:border-[var(--accent)] transition-colors"
                     autoComplete="off"
                     spellCheck="false"
                   />
@@ -238,7 +240,7 @@ export default function LandingPage({
                       onClick={() => stageRepoUrl(sample.url, sample.label)}
                       className={`pressable h-9 px-3.5 rounded-[9px] text-[13px] font-mono border inline-flex items-center gap-2 transition-colors ${
                         isLoaded
-                          ? 'bg-[var(--accent)] text-white border-[var(--accent)] font-semibold shadow-card'
+                          ? 'bg-[var(--cta-bg)] text-[var(--cta-ink)] border-[var(--cta-bg)] font-semibold shadow-card'
                           : sample.primary
                           ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)] border-[var(--accent-border)] hover:border-[var(--accent)] font-semibold'
                           : 'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-strong)] hover:border-[var(--accent)] hover:text-[var(--accent-ink)]'
@@ -253,7 +255,7 @@ export default function LandingPage({
           </div>
 
           {/* Right Column: Interactive 4-Tab Capability Showcase */}
-          <div className="lg:col-span-6 panel-enter">
+          <div className="lg:col-span-6 min-w-0 panel-enter">
             <Card className="overflow-hidden border-[var(--border-strong)] shadow-float">
               <div className="px-4 py-2.5 bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2 text-[13px] font-mono text-[var(--text-secondary)] truncate">
@@ -262,7 +264,11 @@ export default function LandingPage({
                   <span className="text-[var(--accent-ink)]">auto-investigator</span>
                 </div>
 
-                <div className="inline-flex flex-shrink-0 bg-[var(--bg-canvas)] p-0.5 rounded-[8px] border border-[var(--border-hairline)] text-[12.5px]">
+                <div
+                  role="tablist"
+                  aria-label="Product capability previews"
+                  className="inline-flex flex-shrink-0 bg-[var(--bg-canvas)] p-0.5 rounded-[8px] border border-[var(--border-hairline)] text-[12.5px]"
+                >
                   {[
                     { id: 'arch', label: 'Architecture' },
                     { id: 'diff', label: 'Bugs & Diff' },
@@ -272,10 +278,12 @@ export default function LandingPage({
                     <button
                       key={tab.id}
                       type="button"
+                      role="tab"
+                      aria-selected={previewTab === tab.id}
                       onClick={() => setPreviewTab(tab.id)}
                       className={`whitespace-nowrap px-2.5 py-1 rounded-[6px] font-medium transition-colors ${
                         previewTab === tab.id
-                          ? 'bg-[var(--accent)] text-white shadow-card'
+                          ? 'bg-[var(--cta-bg)] text-[var(--cta-ink)] shadow-card'
                           : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                       }`}
                     >
@@ -286,7 +294,7 @@ export default function LandingPage({
               </div>
 
               {previewTab === 'arch' && (
-                <div className="p-5 bg-[var(--bg-surface)] space-y-3.5 min-h-[290px]">
+                <div className="p-5 bg-[var(--bg-surface)] space-y-3.5 h-[310px] overflow-y-auto">
                   <div className="text-[13.5px] text-[var(--text-secondary)]">
                     Interactive class graph, clickable method snippets, and build-file dependency lookup:
                   </div>
@@ -320,7 +328,7 @@ export default function LandingPage({
               )}
 
               {previewTab === 'diff' && (
-                <div className="p-4 bg-[var(--bg-surface)] font-mono text-[12.5px] leading-[1.65] overflow-x-auto min-h-[290px]">
+                <div className="p-4 bg-[var(--bg-surface)] font-mono text-[12.5px] leading-[1.65] overflow-auto h-[310px]">
                   {PREVIEW_DIFF.map((row, idx) => (
                     <div
                       key={idx}
@@ -341,7 +349,7 @@ export default function LandingPage({
               )}
 
               {previewTab === 'tests' && (
-                <div className="p-4 bg-[var(--bg-surface)] divide-y divide-[var(--border-hairline)] min-h-[290px]">
+                <div className="p-4 bg-[var(--bg-surface)] divide-y divide-[var(--border-hairline)] h-[310px] overflow-y-auto">
                   {PREVIEW_TESTS.map((t) => (
                     <div key={t.name} className="py-3 flex items-center justify-between gap-3 text-[13px]">
                       <div className="flex items-center gap-2 min-w-0">
@@ -359,7 +367,7 @@ export default function LandingPage({
               )}
 
               {previewTab === 'ai' && (
-                <div className="p-5 bg-[var(--bg-surface)] space-y-3.5 min-h-[290px]">
+                <div className="p-5 bg-[var(--bg-surface)] space-y-3.5 h-[310px] overflow-y-auto">
                   <div className="p-3.5 rounded-[10px] bg-[var(--accent-soft)] border border-[var(--accent-border)] space-y-1.5">
                     <div className="flex items-center gap-2 text-[13.5px] font-semibold text-[var(--accent-ink)]">
                       <Sparkles className="w-4 h-4" strokeWidth={2} />
@@ -412,7 +420,11 @@ export default function LandingPage({
         </div>
       </main>
 
-      <GuideModal isOpen={guideOpen} onClose={() => setGuideOpen(false)} onOpenKeys={onOpenKeys} />
+      {guideOpen && (
+        <Suspense fallback={null}>
+          <GuideModal isOpen={guideOpen} onClose={() => setGuideOpen(false)} onOpenKeys={onOpenKeys} />
+        </Suspense>
+      )}
     </div>
   );
 }

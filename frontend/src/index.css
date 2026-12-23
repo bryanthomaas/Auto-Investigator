@@ -235,8 +235,13 @@
     transition: opacity 150ms ease;
   }
 
-  .cta-pulse {
-    animation: none;
+  .cta-pulse,
+  .animate-spin {
+    animation: none !important;
+  }
+
+  .mermaid-canvas-transform {
+    transition: none !important;
   }
 
   .pressable:active,

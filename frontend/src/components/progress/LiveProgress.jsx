@@ -47,6 +47,13 @@ export default function LiveProgress({
   const seenKeysRef = useRef(new Set());
   const pendingQueueRef = useRef([]);
   const logScrollRef = useRef(null);
+  const readyRef = useRef(readyToOpen);
+  const reducedMotion =
+    typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+  useEffect(() => {
+    readyRef.current = readyToOpen;
+  }, [readyToOpen]);
 
   useEffect(() => {
     targetRef.current = Math.max(targetRef.current, progress || 0);
@@ -55,8 +62,8 @@ export default function LiveProgress({
   // Smoothly auto-scroll activity feed downward as new events arrive
   useEffect(() => {
     const el = logScrollRef.current;
-    if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-  }, [visibleSteps.length]);
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: reducedMotion ? 'auto' : 'smooth' });
+  }, [visibleSteps.length, reducedMotion]);
 
   useEffect(() => {
     if (message && !seenKeysRef.current.has(`msg:${message}`)) {
@@ -90,10 +97,13 @@ export default function LiveProgress({
   useEffect(() => {
     const timer = setInterval(() => {
       if (pendingQueueRef.current.length === 0) return;
-      const next = pendingQueueRef.current.shift();
-      setDisplayedMessage(next.kind === 'tool' ? `${next.tool}: ${next.title}` : next.title);
-      setVisibleSteps((prev) => [...prev.slice(-24), next]);
-    }, 170);
+      // Flush faster once report is ready so large AI tool traces don't stall workspace entry
+      const batchSize = readyRef.current ? Math.max(2, Math.ceil(pendingQueueRef.current.length / 2)) : 1;
+      const popped = pendingQueueRef.current.splice(0, batchSize);
+      const latest = popped[popped.length - 1];
+      setDisplayedMessage(latest.kind === 'tool' ? `${latest.tool}: ${latest.title}` : latest.title);
+      setVisibleSteps((prev) => [...prev, ...popped].slice(-25));
+    }, 150);
     return () => clearInterval(timer);
   }, []);
 
@@ -101,6 +111,7 @@ export default function LiveProgress({
   useEffect(() => {
     if (status === 'FAILED') return;
     let rafId = 0;
+    let finishTimer = null;
     let lastTs = performance.now();
 
     const tick = (now) => {
@@ -113,7 +124,7 @@ export default function LiveProgress({
 
       let next = cur;
       if (cur < rawTarget) {
-        const rate = readyToOpen ? 60 : 30;
+        const rate = readyToOpen ? 75 : 30;
         next = Math.min(rawTarget, cur + dt * rate);
       } else if (!readyToOpen && cur < softCeiling) {
         next = Math.min(softCeiling, cur + dt * 2.0);
@@ -125,9 +136,9 @@ export default function LiveProgress({
 
       if (readyToOpen && rounded >= 100 && pendingQueueRef.current.length === 0 && !finishedRef.current) {
         finishedRef.current = true;
-        setTimeout(() => {
+        finishTimer = setTimeout(() => {
           if (onReadyForWorkspace) onReadyForWorkspace();
-        }, 180);
+        }, 140);
         return;
       }
 
@@ -135,7 +146,10 @@ export default function LiveProgress({
     };
 
     rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
+    return () => {
+      cancelAnimationFrame(rafId);
+      if (finishTimer) clearTimeout(finishTimer);
+    };
   }, [status, readyToOpen, onReadyForWorkspace]);
 
   const stageTitle = STAGE_LABELS[status] || STAGE_LABELS.INVESTIGATING;
@@ -183,9 +197,9 @@ export default function LiveProgress({
               <div className="w-14 h-14 rounded-full bg-[var(--negative-soft)] border border-[var(--negative-border)] flex items-center justify-center text-[var(--negative)]">
                 <AlertCircle className="w-7 h-7" strokeWidth={1.75} />
               </div>
-              <h2 className="text-[26px] leading-[1.2] tracking-[-0.02em] font-semibold text-[var(--text-primary)]">
+              <h1 className="text-[26px] leading-[1.2] tracking-[-0.02em] font-semibold text-[var(--text-primary)]">
                 Investigation failed
-              </h2>
+              </h1>
               <p className="text-[15px] text-[var(--text-secondary)] max-w-lg">
                 {error || message || 'An unexpected error occurred while investigating this repository.'}
               </p>
@@ -203,7 +217,7 @@ export default function LiveProgress({
                       state="weaving"
                       size={64}
                       theme={isDark ? 'dark' : 'light'}
-                      speed={status === 'COMPLETED' ? 0.8 : 1.1}
+                      speed={reducedMotion ? 0 : status === 'COMPLETED' ? 0.8 : 1.1}
                       aria-label={`${stageTitle} (${displayProgress}%)`}
                     />
                   </div>
@@ -211,9 +225,9 @@ export default function LiveProgress({
 
                 <div className="flex-1 text-center sm:text-left min-w-0 space-y-2">
                   <div className="flex flex-wrap items-baseline justify-center sm:justify-between gap-3">
-                    <h2 className="text-[26px] sm:text-[28px] leading-[1.15] tracking-[-0.025em] font-semibold text-[var(--text-primary)]">
+                    <h1 className="text-[26px] sm:text-[28px] leading-[1.15] tracking-[-0.025em] font-semibold text-[var(--text-primary)]">
                       {stageTitle}
-                    </h2>
+                    </h1>
                     <span className="text-[36px] leading-none font-mono font-semibold text-[var(--accent)] tabular">
                       {displayProgress}%
                     </span>
@@ -232,11 +246,11 @@ export default function LiveProgress({
                 </div>
               </div>
 
-              {/* Bold Blue Progress Bar */}
+              {/* Bold Blue Progress Bar (GPU-composited scaleX, zero layout thrash) */}
               <div className="h-2 w-full bg-[var(--bg-subtle)] rounded-full overflow-hidden">
                 <div
-                  className="h-full bg-[var(--accent)] rounded-full transition-[width] duration-150 ease-out"
-                  style={{ width: `${displayProgress}%` }}
+                  className="h-full w-full origin-left bg-[var(--accent)] rounded-full transition-transform duration-150 ease-out"
+                  style={{ transform: `scaleX(${Math.max(0, Math.min(1, displayProgress / 100))})` }}
                 />
               </div>
 
@@ -250,7 +264,7 @@ export default function LiveProgress({
                       <div
                         className={`w-8 h-8 rounded-full flex items-center justify-center text-[13px] font-mono border transition-colors duration-200 ${
                           isDone
-                            ? 'bg-[var(--accent)] text-white border-[var(--accent)] font-semibold'
+                            ? 'bg-[var(--cta-bg)] text-[var(--cta-ink)] border-[var(--cta-bg)] font-semibold'
                             : isActive
                             ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)] border-[var(--accent)] font-semibold'
                             : 'bg-[var(--bg-surface)] text-[var(--text-muted)] border-[var(--border-strong)]'

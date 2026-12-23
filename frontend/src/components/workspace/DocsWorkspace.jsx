@@ -1,14 +1,22 @@
-import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
+import React, { Suspense, lazy, useState, useMemo, useRef, useEffect, useCallback, useDeferredValue } from 'react';
 import axios from 'axios';
 import TopHeader from './TopHeader';
 import DocsSidebar from './DocsSidebar';
 import MarkdownViewer from './MarkdownViewer';
-import MermaidViewer from './MermaidViewer';
-import AskCodebaseDrawer from './AskCodebaseDrawer';
-import FileTreeExplorer from './FileTreeExplorer';
-import GuideModal from '../common/GuideModal';
 import { useToast } from '../../context/ToastContext';
 import { Button, Card, Badge, PageHeader } from '../ui/primitives';
+
+const MermaidViewer = lazy(() => import('./MermaidViewer'));
+const AskCodebaseDrawer = lazy(() => import('./AskCodebaseDrawer'));
+const FileTreeExplorer = lazy(() => import('./FileTreeExplorer'));
+const GuideModal = lazy(() => import('../common/GuideModal'));
+
+const EMPTY = [];
+const DiagramFallback = () => (
+  <Card className="h-[540px] flex items-center justify-center font-mono text-[13.5px] text-[var(--text-muted)]">
+    Loading architecture diagram...
+  </Card>
+);
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -112,7 +120,10 @@ export default function DocsWorkspace({
   // Java Class Inspector state — "All" is the first & default option
   const [classScope, setClassScope] = useState('all'); // 'all' | 'production' | 'test'
   const [classFilter, setClassFilter] = useState('');
-  const [selectedClassName, setSelectedClassName] = useState(null);
+  const deferredClassFilter = useDeferredValue(classFilter);
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+  const [selectedClassKey, setSelectedClassKey] = useState(null);
+  const [selectedFilePath, setSelectedFilePath] = useState(null);
 
   // Expandable Method Snippet & Per-Method AI state
   const [expandedMethods, setExpandedMethods] = useState({});
@@ -140,18 +151,26 @@ export default function DocsWorkspace({
   const [prReview, setPrReview] = useState(null);
   const [prReviewLoading, setPrReviewLoading] = useState(false);
 
+  // Sync PR token when user locks/updates GitHub PAT in API Keys modal after opening workspace
+  useEffect(() => {
+    if (defaultGithubToken) {
+      setPrToken((cur) => cur || defaultGithubToken);
+    }
+  }, [defaultGithubToken]);
+
   useEffect(() => {
     if (mainRef.current) mainRef.current.scrollTop = 0;
   }, [activeSection]);
 
-  const classes = report?.java_index?.classes || [];
-  const extDeps = report?.java_index?.external_dependencies || [];
-  const depEdges = report?.java_index?.dependency_edges || [];
-  const bugs = report?.bugs || [];
-  const testRuns = report?.test_runs || [];
-  const generatedTests = report?.generated_tests || [];
-  const proposedChanges = report?.proposed_changes || [];
-  const toolTrace = report?.tool_trace || [];
+  const classes = report?.java_index?.classes || EMPTY;
+  const extDeps = report?.java_index?.external_dependencies || EMPTY;
+  const depEdges = report?.java_index?.dependency_edges || EMPTY;
+  const bugs = report?.bugs || EMPTY;
+  const testRuns = report?.test_runs || EMPTY;
+  const generatedTests = report?.generated_tests || EMPTY;
+  const proposedChanges = report?.proposed_changes || EMPTY;
+  const toolTrace = report?.tool_trace || EMPTY;
+  const fileTree = report?.file_tree || EMPTY;
 
   const repoDisplay =
     (report?.repo_url || '')
@@ -182,7 +201,7 @@ export default function DocsWorkspace({
 
   // Filtered classes for Class Explorer
   const inspectorClasses = useMemo(() => {
-    const q = (classFilter || searchQuery).toLowerCase().trim();
+    const q = (deferredClassFilter || deferredSearchQuery).toLowerCase().trim();
     return classes.filter((c) => {
       if (classScope === 'production' && c.is_test) return false;
       if (classScope === 'test' && !c.is_test) return false;
@@ -193,15 +212,17 @@ export default function DocsWorkspace({
         c.file_path.toLowerCase().includes(q)
       );
     });
-  }, [classes, classScope, classFilter, searchQuery]);
+  }, [classes, classScope, deferredClassFilter, deferredSearchQuery]);
 
   const selectedClass = useMemo(() => {
-    if (selectedClassName) {
-      const exact = classes.find((c) => c.name === selectedClassName);
-      if (exact) return exact;
+    if (selectedClassKey) {
+      const byPath = classes.find((c) => c.file_path === selectedClassKey);
+      if (byPath) return byPath;
+      const byName = classes.find((c) => c.name === selectedClassKey);
+      if (byName) return byName;
     }
     return inspectorClasses[0] || classes[0] || null;
-  }, [classes, inspectorClasses, selectedClassName]);
+  }, [classes, inspectorClasses, selectedClassKey]);
 
   const usedByMap = useMemo(() => {
     const map = {};
@@ -213,15 +234,15 @@ export default function DocsWorkspace({
   }, [depEdges]);
 
   const filteredBugs = useMemo(() => {
-    if (!searchQuery) return bugs;
-    const q = searchQuery.toLowerCase();
+    if (!deferredSearchQuery) return bugs;
+    const q = deferredSearchQuery.toLowerCase();
     return bugs.filter(
       (b) =>
         b.title.toLowerCase().includes(q) ||
         b.file_path.toLowerCase().includes(q) ||
         b.description.toLowerCase().includes(q)
     );
-  }, [bugs, searchQuery]);
+  }, [bugs, deferredSearchQuery]);
 
   // Two-tier credibility split: Verified Bugs vs Static Hints
   const verifiedBugs = useMemo(
@@ -268,10 +289,15 @@ export default function DocsWorkspace({
   );
   const hasDiff = Boolean(report?.git_diff && report.git_diff.trim());
 
-  const handleJumpToClass = useCallback((className) => {
+  const handleJumpToClass = useCallback((classTarget) => {
     setClassScope('all');
-    setSelectedClassName(className);
+    setSelectedClassKey(classTarget);
     setActiveSection('classes');
+  }, []);
+
+  const handleJumpToFile = useCallback((filePath) => {
+    setSelectedFilePath(filePath);
+    setActiveSection('file_tree');
   }, []);
 
   const toggleMethodDropdown = async (cls, method, idx) => {
@@ -369,7 +395,7 @@ export default function DocsWorkspace({
     setPrSubmitting(true);
     try {
       const res = await axios.post(`/api/job/${jobId}/pr`, {
-        github_token: prToken.trim() || null,
+        github_token: prToken.trim() || defaultGithubToken || null,
         title: prTitle.trim(),
         body: prBody.trim(),
         include_tests: includeTests,
@@ -527,11 +553,13 @@ export default function DocsWorkspace({
                 </div>
 
                 {report?.mermaid_diagram && (
-                  <MermaidViewer
-                    chart={report.mermaid_diagram}
-                    title="System architecture flow"
-                    minHeightClass="h-[560px]"
-                  />
+                  <Suspense fallback={<DiagramFallback />}>
+                    <MermaidViewer
+                      chart={report.mermaid_diagram}
+                      title="System architecture flow"
+                      minHeightClass="h-[560px]"
+                    />
+                  </Suspense>
                 )}
 
                 <Card className="p-6">
@@ -556,11 +584,13 @@ export default function DocsWorkspace({
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
                   <div className="lg:col-span-7 min-w-0">
                     {report?.mermaid_diagram ? (
-                      <MermaidViewer
-                        chart={report.mermaid_diagram}
-                        title="Class dependency graph"
-                        minHeightClass="h-[540px]"
-                      />
+                      <Suspense fallback={<DiagramFallback />}>
+                        <MermaidViewer
+                          chart={report.mermaid_diagram}
+                          title="Class dependency graph"
+                          minHeightClass="h-[540px]"
+                        />
+                      </Suspense>
                     ) : (
                       <Card className="h-[540px] flex items-center justify-center text-[14.5px] text-[var(--text-muted)]">
                         No dependency graph available.
@@ -568,16 +598,22 @@ export default function DocsWorkspace({
                     )}
                   </div>
 
-                  <Card className="lg:col-span-5 overflow-hidden flex flex-col border-[var(--border-strong)] h-[615px]">
+                  <Card className="lg:col-span-5 min-w-0 overflow-hidden flex flex-col border-[var(--border-strong)] h-[612px]">
                     <div className="p-4 border-b border-[var(--border-hairline)] space-y-3 bg-[var(--bg-subtle)]">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[15px] font-semibold text-[var(--text-primary)]">Class Explorer</span>
                         <span className="text-[12.5px] font-mono text-[var(--accent-ink)] font-semibold tabular">
-                          {inspectorClasses.length} shown
+                          {inspectorClasses.length > 200
+                            ? `200 of ${inspectorClasses.length} shown`
+                            : `${inspectorClasses.length} shown`}
                         </span>
                       </div>
 
-                      <div className="flex items-center gap-1 bg-[var(--bg-canvas)] p-1 rounded-[8px] border border-[var(--border-hairline)] text-[13px]">
+                      <div
+                        role="tablist"
+                        aria-label="Filter Java classes by scope"
+                        className="flex items-center gap-1 bg-[var(--bg-canvas)] p-1 rounded-[8px] border border-[var(--border-hairline)] text-[13px]"
+                      >
                         {[
                           { id: 'all', label: `All (${classes.length})` },
                           { id: 'production', label: `Prod (${classes.filter((c) => !c.is_test).length})` },
@@ -585,10 +621,13 @@ export default function DocsWorkspace({
                         ].map((tab) => (
                           <button
                             key={tab.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={classScope === tab.id}
                             onClick={() => setClassScope(tab.id)}
                             className={`flex-1 whitespace-nowrap py-1.5 px-2 rounded-[6px] font-medium transition-colors ${
                               classScope === tab.id
-                                ? 'bg-[var(--accent)] text-white font-semibold shadow-card'
+                                ? 'bg-[var(--cta-bg)] text-[var(--cta-ink)] font-semibold shadow-card'
                                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                             }`}
                           >
@@ -604,21 +643,23 @@ export default function DocsWorkspace({
                         />
                         <input
                           type="text"
+                          aria-label="Filter Java classes or packages"
                           value={classFilter}
                           onChange={(e) => setClassFilter(e.target.value)}
                           placeholder="Filter classes or packages"
-                          className="w-full h-9 pl-9 pr-3 text-[13.5px] bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-[8px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+                          className="w-full h-9 pl-9 pr-3 text-[13.5px] bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-[8px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)]"
                         />
                       </div>
                     </div>
 
                     <div className="flex-1 overflow-y-auto divide-y divide-[var(--border-hairline)]">
                       {inspectorClasses.slice(0, 200).map((cls) => {
-                        const isSelected = selectedClass?.full_name === cls.full_name;
+                        const isSelected = selectedClass?.file_path === cls.file_path;
                         return (
                           <button
-                            key={cls.full_name}
-                            onClick={() => setSelectedClassName(cls.name)}
+                            key={cls.file_path}
+                            type="button"
+                            onClick={() => setSelectedClassKey(cls.file_path)}
                             className={`w-full text-left px-4 py-3 transition-colors border-l-[3px] ${
                               isSelected
                                 ? 'bg-[var(--accent-soft)] border-l-[var(--accent)]'
@@ -711,9 +752,10 @@ export default function DocsWorkspace({
                               {selectedClass.depends_on.map((dep) => (
                                 <button
                                   key={dep}
+                                  type="button"
                                   onClick={() => {
                                     setClassScope('all');
-                                    setSelectedClassName(dep);
+                                    setSelectedClassKey(dep);
                                   }}
                                   className="inline-flex items-center gap-1 max-w-full px-2.5 py-1 rounded-[7px] bg-[var(--bg-surface)] border border-[var(--border-strong)] hover:border-[var(--accent)] hover:text-[var(--accent-ink)] text-[13px] font-mono text-[var(--text-primary)] transition-colors"
                                 >
@@ -738,9 +780,10 @@ export default function DocsWorkspace({
                               {(usedByMap[selectedClass.name] || []).slice(0, 16).map((ref) => (
                                 <button
                                   key={ref}
+                                  type="button"
                                   onClick={() => {
                                     setClassScope('all');
-                                    setSelectedClassName(ref);
+                                    setSelectedClassKey(ref);
                                   }}
                                   className="inline-flex items-center gap-1 max-w-full px-2.5 py-1 rounded-[7px] bg-[var(--bg-surface)] border border-[var(--border-strong)] hover:border-[var(--accent)] hover:text-[var(--accent-ink)] text-[13px] font-mono text-[var(--text-primary)] transition-colors"
                                 >
@@ -790,6 +833,7 @@ export default function DocsWorkspace({
                                 <div key={mKey} className="bg-[var(--bg-surface)]">
                                   <button
                                     type="button"
+                                    aria-expanded={isOpen}
                                     onClick={() => toggleMethodDropdown(selectedClass, m, mi)}
                                     className={`w-full text-left px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 transition-colors ${
                                       isOpen ? 'bg-[var(--accent-soft)]' : 'hover:bg-[var(--bg-subtle)]'
@@ -978,29 +1022,65 @@ export default function DocsWorkspace({
                             return (
                               <React.Fragment key={depKey}>
                                 <tr
-                                  onClick={() =>
-                                    setExpandedDeps((prev) => ({ ...prev, [depKey]: !prev[depKey] }))
-                                  }
-                                  className={`cursor-pointer transition-colors ${
+                                  className={`transition-colors ${
                                     isOpen ? 'bg-[var(--accent-soft)]' : 'hover:bg-[var(--bg-subtle)]'
                                   }`}
                                 >
-                                  <td className="pl-4 py-3 text-[var(--text-muted)]">
-                                    {isOpen ? (
-                                      <ChevronDown className="w-4 h-4 text-[var(--accent)]" />
-                                    ) : (
-                                      <ChevronRight className="w-4 h-4" />
-                                    )}
+                                  <td className="pl-3 py-2 text-[var(--text-muted)]">
+                                    <button
+                                      type="button"
+                                      aria-expanded={isOpen}
+                                      aria-label={`${isOpen ? 'Collapse' : 'Expand'} ${dep.group_id}:${dep.artifact_id} build declaration`}
+                                      onClick={() =>
+                                        setExpandedDeps((prev) => ({ ...prev, [depKey]: !prev[depKey] }))
+                                      }
+                                      className="p-1 rounded-[6px] hover:bg-[var(--bg-surface)] inline-flex items-center justify-center"
+                                    >
+                                      {isOpen ? (
+                                        <ChevronDown className="w-4 h-4 text-[var(--accent)]" />
+                                      ) : (
+                                        <ChevronRight className="w-4 h-4" />
+                                      )}
+                                    </button>
                                   </td>
-                                  <td className="px-5 py-3 text-[var(--text-secondary)]">{dep.group_id}</td>
-                                  <td className="px-5 py-3 text-[var(--text-primary)] font-semibold">
+                                  <td
+                                    onClick={() =>
+                                      setExpandedDeps((prev) => ({ ...prev, [depKey]: !prev[depKey] }))
+                                    }
+                                    className="px-5 py-3 text-[var(--text-secondary)] cursor-pointer"
+                                  >
+                                    {dep.group_id}
+                                  </td>
+                                  <td
+                                    onClick={() =>
+                                      setExpandedDeps((prev) => ({ ...prev, [depKey]: !prev[depKey] }))
+                                    }
+                                    className="px-5 py-3 text-[var(--text-primary)] font-semibold cursor-pointer"
+                                  >
                                     {dep.artifact_id}
                                   </td>
-                                  <td className="px-5 py-3 text-[var(--text-secondary)]">{dep.version || '—'}</td>
-                                  <td className="px-5 py-3">
+                                  <td
+                                    onClick={() =>
+                                      setExpandedDeps((prev) => ({ ...prev, [depKey]: !prev[depKey] }))
+                                    }
+                                    className="px-5 py-3 text-[var(--text-secondary)] cursor-pointer"
+                                  >
+                                    {dep.version || '—'}
+                                  </td>
+                                  <td
+                                    onClick={() =>
+                                      setExpandedDeps((prev) => ({ ...prev, [depKey]: !prev[depKey] }))
+                                    }
+                                    className="px-5 py-3 cursor-pointer"
+                                  >
                                     <Badge tone="neutral">{dep.scope}</Badge>
                                   </td>
-                                  <td className="px-5 py-3 text-[var(--accent-ink)] text-[12.5px]">
+                                  <td
+                                    onClick={() =>
+                                      setExpandedDeps((prev) => ({ ...prev, [depKey]: !prev[depKey] }))
+                                    }
+                                    className="px-5 py-3 text-[var(--accent-ink)] text-[12.5px] cursor-pointer"
+                                  >
                                     {dep.file_path
                                       ? `${dep.file_path}${dep.line_start ? `:${dep.line_start}` : ''}`
                                       : '—'}
@@ -1019,7 +1099,7 @@ export default function DocsWorkspace({
                                           </span>
                                           <button
                                             type="button"
-                                            onClick={() => setActiveSection('file_tree')}
+                                            onClick={() => handleJumpToFile(dep.file_path || null)}
                                             className="text-[var(--accent-ink)] font-semibold hover:underline"
                                           >
                                             Open in Files →
@@ -1472,7 +1552,7 @@ export default function DocsWorkspace({
                             href={report.pull_request.pr_url}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="pressable inline-flex items-center gap-1.5 h-9 px-4 rounded-[8px] bg-[var(--accent)] text-white text-[13.5px] font-semibold"
+                            className="pressable inline-flex items-center gap-1.5 h-9 px-4 rounded-[8px] bg-[var(--cta-bg)] text-[var(--cta-ink)] text-[13.5px] font-semibold"
                           >
                             <span>View on GitHub</span>
                             <ExternalLink className="w-4 h-4" strokeWidth={1.75} />
@@ -1481,28 +1561,37 @@ export default function DocsWorkspace({
                       ) : (
                         <form onSubmit={handleCreatePR} className="space-y-4">
                           <div className="space-y-1.5">
-                            <label className="block text-[13.5px] font-semibold text-[var(--text-primary)]">Title</label>
+                            <label htmlFor="pr-title-input" className="block text-[13.5px] font-semibold text-[var(--text-primary)]">
+                              Title
+                            </label>
                             <input
+                              id="pr-title-input"
                               type="text"
                               value={prTitle}
                               onChange={(e) => setPrTitle(e.target.value)}
-                              className="w-full h-10 px-3.5 text-[14.5px] bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-[8px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                              className="w-full h-10 px-3.5 text-[14.5px] bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-[8px] text-[var(--text-primary)] focus:border-[var(--accent)]"
                               required
                             />
                           </div>
 
                           <div className="space-y-1.5">
                             <div className="flex items-center justify-between">
-                              <label className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                              <label htmlFor="pr-description-input" className="text-[13.5px] font-semibold text-[var(--text-primary)]">
                                 Description
                               </label>
-                              <div className="inline-flex bg-[var(--bg-subtle)] p-0.5 rounded-[8px] border border-[var(--border-hairline)] text-[12.5px]">
+                              <div
+                                role="tablist"
+                                aria-label="Pull request description mode"
+                                className="inline-flex bg-[var(--bg-subtle)] p-0.5 rounded-[8px] border border-[var(--border-hairline)] text-[12.5px]"
+                              >
                                 <button
                                   type="button"
+                                  role="tab"
+                                  aria-selected={prTab === 'preview'}
                                   onClick={() => setPrTab('preview')}
                                   className={`px-3 py-1 rounded-[6px] font-medium transition-colors ${
                                     prTab === 'preview'
-                                      ? 'bg-[var(--accent)] text-white font-semibold shadow-card'
+                                      ? 'bg-[var(--cta-bg)] text-[var(--cta-ink)] font-semibold shadow-card'
                                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                                   }`}
                                 >
@@ -1510,10 +1599,12 @@ export default function DocsWorkspace({
                                 </button>
                                 <button
                                   type="button"
+                                  role="tab"
+                                  aria-selected={prTab === 'write'}
                                   onClick={() => setPrTab('write')}
                                   className={`px-3 py-1 rounded-[6px] font-medium transition-colors ${
                                     prTab === 'write'
-                                      ? 'bg-[var(--accent)] text-white font-semibold shadow-card'
+                                      ? 'bg-[var(--cta-bg)] text-[var(--cta-ink)] font-semibold shadow-card'
                                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                                   }`}
                                 >
@@ -1528,24 +1619,26 @@ export default function DocsWorkspace({
                               </div>
                             ) : (
                               <textarea
+                                id="pr-description-input"
                                 rows={16}
                                 value={prBody}
                                 onChange={(e) => setPrBody(e.target.value)}
-                                className="w-full min-h-[380px] p-3.5 text-[13.5px] leading-[1.6] font-mono bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-[9px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)] resize-y"
+                                className="w-full min-h-[380px] p-3.5 text-[13.5px] leading-[1.6] font-mono bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-[9px] text-[var(--text-primary)] focus:border-[var(--accent)] resize-y"
                               />
                             )}
                           </div>
 
                           <div className="space-y-1.5">
-                            <label className="block text-[13.5px] font-semibold text-[var(--text-primary)]">
+                            <label htmlFor="pr-github-token-input" className="block text-[13.5px] font-semibold text-[var(--text-primary)]">
                               GitHub personal access token
                             </label>
                             <input
+                              id="pr-github-token-input"
                               type="password"
                               value={prToken}
                               onChange={(e) => setPrToken(e.target.value)}
                               placeholder="ghp_... (optional if locked in API keys or server .env)"
-                              className="w-full h-10 px-3.5 text-[13.5px] font-mono bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-[8px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                              className="w-full h-10 px-3.5 text-[13.5px] font-mono bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-[8px] text-[var(--text-primary)] focus:border-[var(--accent)]"
                               autoComplete="new-password"
                             />
                           </div>
@@ -1658,31 +1751,49 @@ export default function DocsWorkspace({
                 <PageHeader
                   title="Repository Files"
                   repoName={repoDisplay}
-                  meta={`${report?.file_tree?.length || 0} indexed files · click any file to view its code`}
+                  meta={`${fileTree.length} indexed files · click any file to view its code`}
                 />
 
-                <FileTreeExplorer
-                  jobId={jobId}
-                  fileTree={report?.file_tree || []}
-                  globalSearch={searchQuery}
-                />
+                <Suspense
+                  fallback={
+                    <Card className="h-[680px] flex items-center justify-center font-mono text-[13.5px] text-[var(--text-muted)]">
+                      Loading file explorer...
+                    </Card>
+                  }
+                >
+                  <FileTreeExplorer
+                    jobId={jobId}
+                    fileTree={fileTree}
+                    globalSearch={searchQuery}
+                    initialFile={selectedFilePath}
+                  />
+                </Suspense>
               </div>
             )}
           </div>
         </main>
       </div>
 
-      <AskCodebaseDrawer
-        isOpen={askOpen}
-        onClose={() => setAskOpen(false)}
-        jobId={jobId}
-        report={report}
-        apiKey={apiKey}
-        onOpenKeys={onOpenKeys}
-        onJumpToClass={handleJumpToClass}
-      />
+      {askOpen && (
+        <Suspense fallback={null}>
+          <AskCodebaseDrawer
+            isOpen={askOpen}
+            onClose={() => setAskOpen(false)}
+            jobId={jobId}
+            report={report}
+            apiKey={apiKey}
+            onOpenKeys={onOpenKeys}
+            onJumpToClass={handleJumpToClass}
+            onJumpToFile={handleJumpToFile}
+          />
+        </Suspense>
+      )}
 
-      <GuideModal isOpen={guideOpen} onClose={() => setGuideOpen(false)} onOpenKeys={onOpenKeys} />
+      {guideOpen && (
+        <Suspense fallback={null}>
+          <GuideModal isOpen={guideOpen} onClose={() => setGuideOpen(false)} onOpenKeys={onOpenKeys} />
+        </Suspense>
+      )}
     </div>
   );
 }

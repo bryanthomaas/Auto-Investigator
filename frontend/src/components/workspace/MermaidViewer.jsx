@@ -3,11 +3,14 @@ import { createPortal } from 'react-dom';
 import mermaid from 'mermaid';
 import { Copy, Check, ZoomIn, ZoomOut, RotateCcw, Maximize2, Minimize2 } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
+import useDialogFocus from '../../hooks/useDialogFocus';
 import { Button, Card } from '../ui/primitives';
 
 const DEFAULT_SCALE = 1.25;
 const MIN_SCALE = 0.35;
 const MAX_SCALE = 3.5;
+const MERMAID_SVG_CACHE = new Map();
+const MAX_CACHED_SVGS = 16;
 
 const MermaidViewer = React.memo(function MermaidViewer({
   chart,
@@ -24,11 +27,14 @@ const MermaidViewer = React.memo(function MermaidViewer({
   const [error, setError] = useState(null);
 
   const canvasRef = useRef(null);
+  const fullscreenRef = useRef(null);
   const scaleRef = useRef(DEFAULT_SCALE);
   const panRef = useRef({ x: 0, y: 0 });
   const activePointersRef = useRef(new Map());
   const pinchStartRef = useRef(null);
   const dragStartRef = useRef({ x: 0, y: 0, panX: 0, panY: 0 });
+
+  useDialogFocus(fullscreen, fullscreenRef);
 
   useEffect(() => {
     scaleRef.current = scale;
@@ -95,13 +101,29 @@ const MermaidViewer = React.memo(function MermaidViewer({
 
     if (!chart) return;
 
+    const trimmed = chart.trim();
+    const cacheKey = `${isDark ? 'd' : 'l'}:${trimmed}`;
+    const cachedSvg = MERMAID_SVG_CACHE.get(cacheKey);
+    if (cachedSvg) {
+      setError(null);
+      setSvgContent(cachedSvg);
+      setScale(DEFAULT_SCALE);
+      setPan({ x: 0, y: 0 });
+      return;
+    }
+
     let active = true;
     const renderDiagram = async () => {
       try {
         setError(null);
         const uid = `mermaid-svg-${Math.random().toString(36).slice(2, 9)}`;
-        const { svg } = await mermaid.render(uid, chart.trim());
+        const { svg } = await mermaid.render(uid, trimmed);
         if (active) {
+          MERMAID_SVG_CACHE.set(cacheKey, svg);
+          if (MERMAID_SVG_CACHE.size > MAX_CACHED_SVGS) {
+            const firstKey = MERMAID_SVG_CACHE.keys().next().value;
+            MERMAID_SVG_CACHE.delete(firstKey);
+          }
           setSvgContent(svg);
           setScale(DEFAULT_SCALE);
           setPan({ x: 0, y: 0 });
@@ -109,6 +131,7 @@ const MermaidViewer = React.memo(function MermaidViewer({
       } catch (err) {
         if (active) {
           console.warn('Mermaid render error:', err);
+          setSvgContent('');
           setError('Diagram syntax could not be rendered.');
         }
       }
@@ -326,7 +349,7 @@ const MermaidViewer = React.memo(function MermaidViewer({
               transition: dragging ? 'none' : 'transform 110ms cubic-bezier(0.22, 1, 0.36, 1)',
             }}
             dangerouslySetInnerHTML={{ __html: svgContent }}
-            className="p-8 [&_svg]:max-w-none [&_svg]:h-auto"
+            className="mermaid-canvas-transform p-8 [&_svg]:max-w-none [&_svg]:h-auto"
           />
         ) : (
           <div className="text-[14px] font-mono text-[var(--text-muted)]">Rendering diagram...</div>
@@ -338,11 +361,19 @@ const MermaidViewer = React.memo(function MermaidViewer({
   if (fullscreen) {
     return createPortal(
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
         className="fixed inset-0 z-[110] p-4 sm:p-6 flex items-center justify-center backdrop-blur-sm"
         style={{ backgroundColor: 'var(--bg-overlay)' }}
         onClick={() => setFullscreen(false)}
       >
-        <div className="w-full h-full max-w-[98vw] max-h-[96vh]" onClick={(e) => e.stopPropagation()}>
+        <div
+          ref={fullscreenRef}
+          tabIndex={-1}
+          className="w-full h-full max-w-[98vw] max-h-[96vh]"
+          onClick={(e) => e.stopPropagation()}
+        >
           {inner}
         </div>
       </div>,
