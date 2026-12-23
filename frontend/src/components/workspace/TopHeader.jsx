@@ -4,7 +4,8 @@ import {
   Check,
   Copy,
   Download,
-  ExternalLink,
+  KeyRound,
+  Lock,
   Moon,
   RotateCcw,
   Search,
@@ -20,11 +21,14 @@ import { Button, Badge, Keycap } from '../ui/primitives';
 export default function TopHeader({
   report,
   downloadUrl,
+  hasGemini = false,
+  apiKeyLocked = false,
   searchQuery,
   onSearchChange,
   onSelectSection,
   onSelectClass,
   onOpenAskAI,
+  onOpenKeys,
   onOpenGuide,
   onReset,
 }) {
@@ -79,8 +83,10 @@ export default function TopHeader({
       .replace(/^https?:\/\/(www\.)?github\.com\//i, '')
       .replace(/^demo:\/\//i, '') || report?.repo_name;
 
+  const isGithubRepo = Boolean(report?.repo_url && /^https?:\/\/(www\.)?github\.com\//i.test(report.repo_url));
   const indexMs = report?.timings_ms?.index_ms;
   const totalMs = report?.timings_ms?.total_ms;
+  const aiActive = Boolean(hasGemini || report?.mode === 'ai');
 
   return (
     <header
@@ -89,24 +95,34 @@ export default function TopHeader({
     >
       <div className="flex items-center gap-3 min-w-0">
         <AutoDocLogo size={26} showWordmark={false} />
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="text-[15px] font-mono font-semibold text-[var(--text-primary)] truncate max-w-[220px]">
-            {repoDisplay}
-          </span>
-          {report?.repo_url && !report?.is_demo && (
+        <div className="flex items-center gap-2.5 min-w-0">
+          {isGithubRepo ? (
             <a
               href={report.repo_url}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-[var(--text-muted)] hover:text-[var(--accent)]"
-              title="Open repository on GitHub"
+              title={`Open ${repoDisplay} on GitHub`}
+              className="text-[15px] font-mono font-semibold text-[var(--accent-ink)] underline decoration-dotted decoration-[var(--accent-border)] underline-offset-4 hover:decoration-solid hover:text-[var(--accent)] truncate max-w-[240px] transition-colors"
             >
-              <ExternalLink className="w-4 h-4" strokeWidth={1.75} />
+              {repoDisplay}
             </a>
+          ) : (
+            <span className="text-[15px] font-mono font-semibold text-[var(--text-primary)] truncate max-w-[240px]">
+              {repoDisplay}
+            </span>
           )}
-          <Badge tone={report?.mode === 'ai' ? 'accent' : 'neutral'} className="hidden xl:inline-flex">
-            {report?.mode === 'ai' ? report?.llm_model || 'AI Agent' : 'Static + JDK'}
-          </Badge>
+
+          {aiActive ? (
+            <Badge tone="accent" className="hidden sm:inline-flex">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>AI Mode</span>
+            </Badge>
+          ) : (
+            <Badge tone="neutral" className="hidden xl:inline-flex">
+              Static + JDK
+            </Badge>
+          )}
+
           {typeof indexMs === 'number' && (
             <span
               className="hidden 2xl:inline-flex items-center gap-1 text-[12px] font-mono text-[var(--text-muted)] tabular"
@@ -155,9 +171,24 @@ export default function TopHeader({
       </div>
 
       <div className="flex items-center gap-2">
-        <Button variant="primary" size="sm" onClick={onOpenAskAI}>
+        {/* Single Uniform Ask AI Button */}
+        <Button variant="primary" size="sm" onClick={onOpenAskAI} className="ask-ai-btn">
           <Sparkles className="w-4 h-4" strokeWidth={2} />
           <span>Ask AI</span>
+        </Button>
+
+        <Button
+          variant={aiActive ? 'accent' : 'secondary'}
+          size="sm"
+          onClick={onOpenKeys}
+          title={aiActive ? 'Manage locked API keys' : 'Add Gemini API key for AI Mode'}
+        >
+          {apiKeyLocked ? (
+            <Lock className="w-3.5 h-3.5" strokeWidth={2} />
+          ) : (
+            <KeyRound className="w-4 h-4" strokeWidth={1.75} />
+          )}
+          <span className="hidden xl:inline">{aiActive ? 'Keys' : 'API keys'}</span>
         </Button>
 
         <Button variant="secondary" size="sm" onClick={onOpenGuide} title="How Auto-Investigator works">
@@ -169,14 +200,15 @@ export default function TopHeader({
           variant="secondary"
           size="sm"
           onClick={toggleTheme}
-          title={isDark ? 'Switch to Light Paper' : 'Switch to OLED Dark'}
-          aria-label="Toggle theme"
+          title={isDark ? 'Switch to Light mode' : 'Switch to Dark mode'}
+          aria-label={isDark ? 'Switch to Light mode' : 'Switch to Dark mode'}
         >
           {isDark ? (
             <Sun className="w-4 h-4 text-[var(--accent-ink)]" strokeWidth={1.75} />
           ) : (
             <Moon className="w-4 h-4 text-[var(--accent)]" strokeWidth={1.75} />
           )}
+          <span className="hidden 2xl:inline">{isDark ? 'Light' : 'Dark'}</span>
         </Button>
 
         <Button variant="secondary" size="sm" onClick={handleCopyAll}>

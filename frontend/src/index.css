@@ -11,20 +11,35 @@
   }
 
   html,
-  body {
+  body,
+  #root {
     margin: 0;
     padding: 0;
     min-height: 100vh;
     background-color: var(--bg-canvas);
     color: var(--text-primary);
-    font-family: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
     font-size: 15.5px;
     line-height: 1.55;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
     overflow-x: clip;
-    transition: background-color 220ms var(--ease-ui), color 220ms var(--ease-ui);
+  }
+
+  /* Lock every code surface across the entire app to JetBrains Mono */
+  code,
+  pre,
+  kbd,
+  samp,
+  .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  /* Crisp visible text selection in both Light and Dark modes */
+  ::selection {
+    background-color: var(--selection-bg);
+    color: var(--selection-text);
   }
 
   *:focus-visible {
@@ -46,56 +61,104 @@
     box-shadow: var(--shadow-float);
   }
 
-  /* Use fill-mode: backwards so transform clears cleanly after animation (never traps fixed portals) */
+  /* Subtle dark-safe entrance: starts at 0.92 opacity so it NEVER flashbangs over dark canvas */
   .panel-enter {
-    animation: panel-rise var(--dur-med) var(--ease-ui) backwards;
-  }
-
-  .view-enter {
-    animation: view-crossfade var(--dur-enter) var(--ease-ui) backwards;
+    animation: panel-rise 180ms var(--ease-out) backwards;
   }
 
   .popover-enter {
     transform-origin: top right;
-    animation: popover-drop 180ms var(--ease-ui) backwards;
+    animation: popover-drop 170ms var(--ease-out) backwards;
+  }
+
+  .modal-enter {
+    transform-origin: center;
+    animation: modal-scale 210ms var(--ease-out) backwards;
   }
 
   .step-reveal {
-    animation: step-fade 260ms var(--ease-ui) backwards;
+    animation: step-fade 190ms var(--ease-out) backwards;
   }
 
   .cta-pulse {
-    animation: cta-ring 900ms var(--ease-ui) 1;
+    animation: cta-ring 800ms var(--ease-out) 1;
   }
 
   .pressable {
-    transition: transform var(--dur-fast) var(--ease-ui),
-      background-color var(--dur-fast) ease,
-      border-color var(--dur-fast) ease,
-      color var(--dur-fast) ease,
-      box-shadow var(--dur-fast) ease;
+    transition:
+      transform 160ms var(--ease-out),
+      background-color 150ms ease,
+      border-color 150ms ease,
+      color 150ms ease,
+      box-shadow 150ms ease;
   }
 
   .pressable:active:not(:disabled) {
-    transform: scale(0.98);
+    transform: scale(0.97);
+  }
+
+  /* Smooth pointer-gated micro-interaction for the single Ask AI trigger */
+  .ask-ai-btn {
+    transition:
+      transform 160ms var(--ease-out),
+      background-color 160ms ease,
+      box-shadow 180ms var(--ease-out);
+  }
+
+  .ask-ai-btn:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .ask-ai-btn:hover:not(:disabled) {
+      transform: translateY(-1px);
+      box-shadow: 0 6px 18px color-mix(in srgb, var(--accent) 32%, transparent);
+    }
+  }
+
+  /* Emil Kowalski Drawer Recipe (CSS transition, interruptible) */
+  .drawer-backdrop {
+    opacity: 0;
+    transition: opacity 240ms var(--ease-out);
+  }
+
+  .drawer-backdrop[data-open='true'] {
+    opacity: 1;
+  }
+
+  .drawer-panel {
+    transform: translateX(100%);
+    transition: transform 380ms var(--ease-drawer);
+  }
+
+  .drawer-panel[data-open='true'] {
+    transform: translateX(0);
+  }
+
+  /* Emil Kowalski Toast Recipe (CSS transitions only — no keyframes) */
+  .toast-item {
+    opacity: 0;
+    transform: translateY(100%) scale(0.97);
+    transition:
+      opacity 340ms ease,
+      transform 340ms var(--ease-out);
+  }
+
+  .toast-item[data-state='open'] {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+
+  .toast-item[data-state='closing'] {
+    opacity: 0;
+    transform: translateY(100%) scale(0.97);
   }
 }
 
 @keyframes panel-rise {
   from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes view-crossfade {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
+    opacity: 0.92;
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
@@ -106,7 +169,7 @@
 @keyframes popover-drop {
   from {
     opacity: 0;
-    transform: translateY(-4px) scale(0.98);
+    transform: translateY(-4px) scale(0.96);
   }
   to {
     opacity: 1;
@@ -114,10 +177,21 @@
   }
 }
 
+@keyframes modal-scale {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
 @keyframes step-fade {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
@@ -139,7 +213,7 @@
 
 @keyframes fade-only {
   from {
-    opacity: 0;
+    opacity: 0.9;
   }
   to {
     opacity: 1;
@@ -148,23 +222,31 @@
 
 @media (prefers-reduced-motion: reduce) {
   .panel-enter,
-  .view-enter,
   .popover-enter,
+  .modal-enter,
   .step-reveal {
     animation-name: fade-only;
-    animation-duration: 140ms;
+    animation-duration: 120ms;
+  }
+
+  .drawer-panel,
+  .toast-item {
+    transform: none !important;
+    transition: opacity 150ms ease;
   }
 
   .cta-pulse {
     animation: none;
   }
 
-  .pressable:active {
+  .pressable:active,
+  .ask-ai-btn:hover,
+  .ask-ai-btn:active {
     transform: none !important;
   }
 }
 
-/* Theme-aware quiet scrollbar */
+/* Theme-aware scrollbar */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;

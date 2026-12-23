@@ -5,7 +5,9 @@ import DocsSidebar from './DocsSidebar';
 import MarkdownViewer from './MarkdownViewer';
 import MermaidViewer from './MermaidViewer';
 import AskCodebaseDrawer from './AskCodebaseDrawer';
+import FileTreeExplorer from './FileTreeExplorer';
 import GuideModal from '../common/GuideModal';
+import { useToast } from '../../context/ToastContext';
 import { Button, Card, Badge, PageHeader } from '../ui/primitives';
 import {
   AlertTriangle,
@@ -16,7 +18,6 @@ import {
   ChevronRight,
   Copy,
   ExternalLink,
-  FileCode2,
   FlaskConical,
   GitPullRequest,
   Info,
@@ -57,13 +58,7 @@ function parseMethodParts(method) {
 }
 
 const DiffViewer = React.memo(function DiffViewer({ diff }) {
-  if (!diff || !diff.trim()) {
-    return (
-      <Card className="p-6 text-[14.5px] text-[var(--text-muted)]">
-        No source code diffs were produced for this repository.
-      </Card>
-    );
-  }
+  if (!diff || !diff.trim()) return null;
   const lines = diff.split('\n');
   return (
     <Card className="overflow-hidden border-[var(--border-strong)]">
@@ -71,7 +66,7 @@ const DiffViewer = React.memo(function DiffViewer({ diff }) {
         <span className="font-semibold text-[var(--text-primary)]">Unified git diff</span>
         <span className="tabular">{lines.length} lines</span>
       </div>
-      <div className="max-h-[620px] overflow-auto bg-[var(--bg-surface)] p-3 font-mono text-[13px] leading-[1.65]">
+      <div className="max-h-[640px] overflow-auto bg-[var(--bg-surface)] p-3 font-mono text-[13px] leading-[1.65]">
         {lines.map((line, i) => {
           let cls = 'text-[var(--text-secondary)] px-2';
           if (line.startsWith('diff --git') || line.startsWith('+++') || line.startsWith('---')) {
@@ -100,11 +95,13 @@ export default function DocsWorkspace({
   prPreview,
   downloadUrl,
   apiKey = '',
-  onUpdateApiKey,
+  hasGemini = false,
   defaultGithubToken = '',
+  onOpenKeys,
   onPrCreated,
   onReset,
 }) {
+  const { showToast } = useToast();
   const [activeSection, setActiveSection] = useState('overview');
   const [searchQuery, setSearchQuery] = useState('');
   const [copiedTest, setCopiedTest] = useState(null);
@@ -125,6 +122,9 @@ export default function DocsWorkspace({
   const [methodAiLoading, setMethodAiLoading] = useState({});
   const [copiedMethodTest, setCopiedMethodTest] = useState(null);
 
+  // Expandable External Build Dependencies rows
+  const [expandedDeps, setExpandedDeps] = useState({});
+
   // PR Composer state — "Preview" is the default option
   const [prTab, setPrTab] = useState('preview'); // 'preview' | 'write'
   const [prTitle, setPrTitle] = useState(
@@ -139,7 +139,6 @@ export default function DocsWorkspace({
   // AI PR & Security Risk Review state
   const [prReview, setPrReview] = useState(null);
   const [prReviewLoading, setPrReviewLoading] = useState(false);
-  const [prReviewError, setPrReviewError] = useState(null);
 
   useEffect(() => {
     if (mainRef.current) mainRef.current.scrollTop = 0;
@@ -158,6 +157,28 @@ export default function DocsWorkspace({
     (report?.repo_url || '')
       .replace(/^https?:\/\/(www\.)?github\.com\//i, '')
       .replace(/^demo:\/\//i, '') || report?.repo_name;
+
+  // Guard for all AI-key features: triggers a non-layout-shifting 5s bottom-right toast
+  const requireGeminiKey = useCallback(
+    (featureName) => {
+      if (hasGemini) return true;
+      showToast({
+        title: 'Gemini API key required',
+        message: `${featureName} does not work without an API key. Add one to enable AI Mode.`,
+        tone: 'accent',
+        duration: 5000,
+        actionLabel: 'Add API key',
+        onAction: onOpenKeys,
+      });
+      return false;
+    },
+    [hasGemini, showToast, onOpenKeys]
+  );
+
+  const handleOpenAskAI = useCallback(() => {
+    if (!requireGeminiKey('Ask AI')) return;
+    setAskOpen(true);
+  }, [requireGeminiKey]);
 
   // Filtered classes for Class Explorer
   const inspectorClasses = useMemo(() => {
@@ -227,12 +248,17 @@ export default function DocsWorkspace({
   );
   const totalStaticHints = bugs.length - totalVerifiedBugs;
 
-  const filteredTree = useMemo(() => {
-    const tree = report?.file_tree || [];
-    if (!searchQuery) return tree;
-    const q = searchQuery.toLowerCase();
-    return tree.filter((f) => f.toLowerCase().includes(q));
-  }, [report?.file_tree, searchQuery]);
+  // Dynamic (non-hardcoded) explanation summarizing the actual static rules matched in this repo
+  const dynamicStaticHintSummary = useMemo(() => {
+    if (!staticHints.length) return '';
+    const uniquePatterns = Array.from(new Set(staticHints.map((h) => h.title))).slice(0, 3);
+    const patternList = uniquePatterns.join('; ');
+    const buildNote =
+      report?.test_runs?.some((r) => r.missing_dependencies?.length > 0)
+        ? `Because ${repoDisplay} requires external Maven/Gradle dependencies to compile locally, these ${staticHints.length} finding(s) could not be executed in JUnit 5.`
+        : `These ${staticHints.length} finding(s) in ${repoDisplay} were flagged by offline static rules without AI semantic verification.`;
+    return `${buildNote} Triggered rules: ${patternList}. Inspect surrounding context or enable AI Mode to confirm whether each pattern is a real defect or intentional code.`;
+  }, [staticHints, repoDisplay, report?.test_runs]);
 
   const firstFailingRun = testRuns.find((r) => r.failed > 0 || r.errors > 0);
   const latestRun = testRuns[testRuns.length - 1];
@@ -240,6 +266,7 @@ export default function DocsWorkspace({
   const verifiedPass = Boolean(
     latestRun && latestRun.compiled && latestRun.failed === 0 && latestRun.errors === 0 && latestRun.passed > 0
   );
+  const hasDiff = Boolean(report?.git_diff && report.git_diff.trim());
 
   const handleJumpToClass = useCallback((className) => {
     setClassScope('all');
@@ -275,6 +302,9 @@ export default function DocsWorkspace({
   };
 
   const runMethodAI = async (cls, method, idx, action) => {
+    const label = action === 'generate_test' ? 'Generate JUnit 5 Test' : 'Explain with AI';
+    if (!requireGeminiKey(label)) return;
+
     const key = `${cls.file_path}:${method.line}:${method.name}:${idx}`;
     const actionKey = `${key}:${action}`;
     setMethodAiLoading((prev) => ({ ...prev, [actionKey]: true }));
@@ -291,25 +321,25 @@ export default function DocsWorkspace({
       });
       setMethodAiResults((prev) => ({
         ...prev,
-        [key]: { action, ...res.data, error: null },
+        [key]: { action, ...res.data },
       }));
     } catch (err) {
-      setMethodAiResults((prev) => ({
-        ...prev,
-        [key]: {
-          action,
-          error:
-            err.response?.data?.detail ||
-            'Add a Gemini API key in Ask AI or on the landing page to unlock method analysis.',
-        },
-      }));
+      const status = err.response?.status;
+      showToast({
+        title: status === 400 ? 'Gemini API key required' : `${label} failed`,
+        message: err.response?.data?.detail || 'Could not reach Gemini API.',
+        tone: status === 400 ? 'accent' : 'error',
+        duration: 5000,
+        actionLabel: status === 400 ? 'Add API key' : undefined,
+        onAction: status === 400 ? onOpenKeys : undefined,
+      });
     } finally {
       setMethodAiLoading((prev) => ({ ...prev, [actionKey]: false }));
     }
   };
 
   const handleRunPrReview = async () => {
-    setPrReviewError(null);
+    if (!requireGeminiKey('AI PR Risk Review')) return;
     setPrReviewLoading(true);
     try {
       const res = await axios.post(`/api/job/${jobId}/ai/pr-review`, {
@@ -319,9 +349,15 @@ export default function DocsWorkspace({
       });
       setPrReview(res.data);
     } catch (err) {
-      setPrReviewError(
-        err.response?.data?.detail || 'Add a Gemini API key to run the AI PR & Security Risk Review.'
-      );
+      const status = err.response?.status;
+      showToast({
+        title: status === 400 ? 'Gemini API key required' : 'AI Risk Review failed',
+        message: err.response?.data?.detail || 'Could not complete AI risk review.',
+        tone: status === 400 ? 'accent' : 'error',
+        duration: 5000,
+        actionLabel: status === 400 ? 'Add API key' : undefined,
+        onAction: status === 400 ? onOpenKeys : undefined,
+      });
     } finally {
       setPrReviewLoading(false);
     }
@@ -353,26 +389,24 @@ export default function DocsWorkspace({
       : '';
 
   return (
-    <div className="flex flex-col h-screen overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)] view-enter">
+    <div className="flex flex-col h-screen overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <TopHeader
         report={report}
         downloadUrl={downloadUrl}
+        hasGemini={hasGemini}
+        apiKeyLocked={Boolean(apiKey)}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         onSelectSection={setActiveSection}
         onSelectClass={handleJumpToClass}
-        onOpenAskAI={() => setAskOpen(true)}
+        onOpenAskAI={handleOpenAskAI}
+        onOpenKeys={onOpenKeys}
         onOpenGuide={() => setGuideOpen(true)}
         onReset={onReset}
       />
 
       <div className="flex-1 flex overflow-hidden">
-        <DocsSidebar
-          activeSection={activeSection}
-          onSelectSection={setActiveSection}
-          onOpenAskAI={() => setAskOpen(true)}
-          report={report}
-        />
+        <DocsSidebar activeSection={activeSection} onSelectSection={setActiveSection} report={report} />
 
         <main ref={mainRef} className="flex-1 overflow-y-auto px-6 py-7 md:px-10 md:py-8">
           <div className="max-w-[1440px] mx-auto w-full">
@@ -415,14 +449,14 @@ export default function DocsWorkspace({
                   } lines${perfMeta}`}
                 />
 
-                {/* 4 High-Contrast Interactive KPI Cards */}
+                {/* 4 Interactive KPI Cards */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                   <button
                     onClick={() => setActiveSection('classes')}
                     className="pressable text-left bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] rounded-[12px] p-5 shadow-card"
                   >
                     <div className="text-[14px] font-medium text-[var(--text-secondary)]">Java classes</div>
-                    <div className="text-[34px] leading-none font-semibold text-[var(--text-primary)] mt-2.5 tabular">
+                    <div className="text-[34px] leading-none font-bold text-[var(--text-primary)] mt-2.5 tabular">
                       {classes.length}
                     </div>
                     <div className="text-[13px] font-mono text-[var(--accent-ink)] font-medium mt-2.5 tabular">
@@ -435,7 +469,7 @@ export default function DocsWorkspace({
                     className="pressable text-left bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] rounded-[12px] p-5 shadow-card"
                   >
                     <div className="text-[14px] font-medium text-[var(--text-secondary)]">Verified bugs</div>
-                    <div className="text-[34px] leading-none font-semibold text-[var(--text-primary)] mt-2.5 tabular">
+                    <div className="text-[34px] leading-none font-bold text-[var(--text-primary)] mt-2.5 tabular">
                       {totalVerifiedBugs}
                     </div>
                     <div className="text-[13px] font-mono text-[var(--text-muted)] mt-2.5 tabular">
@@ -450,7 +484,7 @@ export default function DocsWorkspace({
                     className="pressable text-left bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] rounded-[12px] p-5 shadow-card"
                   >
                     <div className="text-[14px] font-medium text-[var(--text-secondary)]">JUnit 5 verification</div>
-                    <div className="text-[34px] leading-none font-semibold text-[var(--text-primary)] mt-2.5 tabular">
+                    <div className="text-[34px] leading-none font-bold text-[var(--text-primary)] mt-2.5 tabular">
                       {hasMissingExternalDeps
                         ? 'Maven req.'
                         : latestRun
@@ -467,7 +501,7 @@ export default function DocsWorkspace({
                       }`}
                     >
                       {hasMissingExternalDeps
-                        ? `${latestRun.missing_dependencies.length} external packages`
+                        ? `${latestRun.missing_dependencies.length} build requirements`
                         : firstFailingRun && verifiedPass
                         ? `Resolved ${firstFailingRun.failed + firstFailingRun.errors} failing tests`
                         : latestRun?.runner || 'No Java tests'}
@@ -479,7 +513,7 @@ export default function DocsWorkspace({
                     className="pressable text-left bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] rounded-[12px] p-5 shadow-card"
                   >
                     <div className="text-[14px] font-medium text-[var(--text-secondary)]">Proposed changes</div>
-                    <div className="text-[34px] leading-none font-semibold text-[var(--text-primary)] mt-2.5 tabular">
+                    <div className="text-[34px] leading-none font-bold text-[var(--text-primary)] mt-2.5 tabular">
                       {proposedChanges.length}
                     </div>
                     <div className="text-[13px] font-mono text-[var(--accent-ink)] font-semibold mt-2.5">
@@ -492,7 +526,6 @@ export default function DocsWorkspace({
                   </button>
                 </div>
 
-                {/* Large Interactive Architecture Mermaid Diagram */}
                 {report?.mermaid_diagram && (
                   <MermaidViewer
                     chart={report.mermaid_diagram}
@@ -501,7 +534,6 @@ export default function DocsWorkspace({
                   />
                 )}
 
-                {/* Executive Summary */}
                 <Card className="p-6">
                   <h2 className="text-[20px] font-semibold text-[var(--text-primary)] mb-3">Summary</h2>
                   <MarkdownViewer content={report?.overview} />
@@ -509,7 +541,7 @@ export default function DocsWorkspace({
               </div>
             )}
 
-            {/* 2. JAVA CLASSES & ARCHITECTURE — Mermaid Left | All/Prod/Tests Table Right | Class Details Below | External Deps Below */}
+            {/* 2. JAVA CLASSES & ARCHITECTURE */}
             {activeSection === 'classes' && (
               <div key="classes" className="panel-enter space-y-6">
                 <PageHeader
@@ -539,15 +571,12 @@ export default function DocsWorkspace({
                   <Card className="lg:col-span-5 overflow-hidden flex flex-col border-[var(--border-strong)] h-[615px]">
                     <div className="p-4 border-b border-[var(--border-hairline)] space-y-3 bg-[var(--bg-subtle)]">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[15px] font-semibold text-[var(--text-primary)]">
-                          Class Explorer
-                        </span>
+                        <span className="text-[15px] font-semibold text-[var(--text-primary)]">Class Explorer</span>
                         <span className="text-[12.5px] font-mono text-[var(--accent-ink)] font-semibold tabular">
                           {inspectorClasses.length} shown
                         </span>
                       </div>
 
-                      {/* Filter tabs: All FIRST, then Prod & Tests */}
                       <div className="flex items-center gap-1 bg-[var(--bg-canvas)] p-1 rounded-[8px] border border-[var(--border-hairline)] text-[13px]">
                         {[
                           { id: 'all', label: `All (${classes.length})` },
@@ -598,7 +627,7 @@ export default function DocsWorkspace({
                           >
                             <div className="flex items-center justify-between gap-2">
                               <span
-                                className={`text-[14.5px] font-mono truncate ${
+                                className={`text-[14px] font-mono truncate ${
                                   isSelected
                                     ? 'text-[var(--accent-ink)] font-semibold'
                                     : 'text-[var(--text-primary)] font-medium'
@@ -613,7 +642,7 @@ export default function DocsWorkspace({
                                 </span>
                               </div>
                             </div>
-                            <div className="text-[12.5px] font-mono text-[var(--text-muted)] truncate mt-0.5">
+                            <div className="text-[12px] font-mono text-[var(--text-muted)] truncate mt-0.5">
                               {cls.package || '(default package)'}
                             </div>
                           </button>
@@ -728,7 +757,7 @@ export default function DocsWorkspace({
                         </div>
                       </div>
 
-                      {/* Interactive Methods List with Click-to-Expand Code Snippet Dropdown */}
+                      {/* Interactive Methods List with Clickable Code Snippet Dropdown */}
                       <div className="space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div>
@@ -791,7 +820,6 @@ export default function DocsWorkspace({
 
                                   {isOpen && (
                                     <div className="step-reveal px-5 py-4 bg-[var(--bg-canvas)] border-t border-[var(--border-hairline)] space-y-4">
-                                      {/* Action Bar inside dropdown */}
                                       <div className="flex flex-wrap items-center justify-between gap-2.5">
                                         <span className="text-[12.5px] font-mono text-[var(--text-muted)]">
                                           {selectedClass.file_path}:{m.line}
@@ -826,7 +854,6 @@ export default function DocsWorkspace({
                                         </div>
                                       </div>
 
-                                      {/* Live Source Code Snippet */}
                                       {isSnipLoading ? (
                                         <div className="flex items-center gap-2 text-[13.5px] text-[var(--text-muted)] py-3">
                                           <Loader2 className="w-4 h-4 animate-spin text-[var(--accent)]" />
@@ -838,7 +865,10 @@ export default function DocsWorkspace({
                                         <div className="rounded-[10px] overflow-hidden border border-[var(--border-strong)] bg-[var(--bg-surface)]">
                                           <div className="max-h-[340px] overflow-auto p-3 font-mono text-[13px] leading-[1.6]">
                                             {snippet.lines.map((row) => (
-                                              <div key={row.line} className="flex gap-4 hover:bg-[var(--bg-subtle)] px-2 rounded-[4px]">
+                                              <div
+                                                key={row.line}
+                                                className="flex gap-4 hover:bg-[var(--bg-subtle)] px-2 rounded-[4px]"
+                                              >
                                                 <span className="w-10 text-right select-none text-[var(--text-muted)] tabular flex-shrink-0">
                                                   {row.line}
                                                 </span>
@@ -851,17 +881,9 @@ export default function DocsWorkspace({
                                         </div>
                                       ) : null}
 
-                                      {/* On-Demand AI Output */}
                                       {aiRes && (
                                         <div className="p-4 rounded-[10px] bg-[var(--bg-surface)] border border-[var(--accent-border)] space-y-2.5">
-                                          {aiRes.error ? (
-                                            <div className="text-[13.5px] text-[var(--warning-ink)] flex items-center justify-between gap-3">
-                                              <span>{aiRes.error}</span>
-                                              <Button size="sm" variant="accent" onClick={() => setAskOpen(true)}>
-                                                Add Gemini Key
-                                              </Button>
-                                            </div>
-                                          ) : aiRes.action === 'generate_test' ? (
+                                          {aiRes.action === 'generate_test' ? (
                                             <>
                                               <div className="flex items-center justify-between gap-2">
                                                 <span className="text-[13.5px] font-semibold text-[var(--accent-ink)]">
@@ -871,7 +893,9 @@ export default function DocsWorkspace({
                                                   size="sm"
                                                   variant="secondary"
                                                   onClick={() => {
-                                                    navigator?.clipboard?.writeText(aiRes.code || aiRes.content).catch(() => {});
+                                                    navigator?.clipboard
+                                                      ?.writeText(aiRes.code || aiRes.content)
+                                                      .catch(() => {});
                                                     setCopiedMethodTest(mKey);
                                                     setTimeout(() => setCopiedMethodTest(null), 1800);
                                                   }}
@@ -921,36 +945,111 @@ export default function DocsWorkspace({
                   )}
                 </Card>
 
-                {/* Row 3: External Build Dependencies directly below Class Details */}
+                {/* Row 3: Clickable External Build Dependencies Table (reveals pom.xml / build.gradle snippet) */}
                 {extDeps.length > 0 && (
                   <Card className="overflow-hidden border-[var(--border-strong)]">
-                    <div className="px-5 py-3.5 bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)] flex items-center gap-2 text-[15px] font-semibold text-[var(--text-primary)]">
-                      <Package className="w-4 h-4 text-[var(--accent)]" strokeWidth={1.75} />
-                      <span>External build dependencies ({extDeps.length})</span>
+                    <div className="px-5 py-3.5 bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-[15px] font-semibold text-[var(--text-primary)]">
+                        <Package className="w-4 h-4 text-[var(--accent)]" strokeWidth={1.75} />
+                        <span>External build dependencies ({extDeps.length})</span>
+                      </div>
+                      <span className="text-[13px] text-[var(--text-muted)]">
+                        Third-party libraries declared in pom.xml / build.gradle — click any row to view its declaration
+                      </span>
                     </div>
+
                     <div className="overflow-x-auto">
                       <table className="w-full text-left border-collapse text-[13.5px]">
                         <thead>
                           <tr className="border-b border-[var(--border-hairline)] text-[var(--text-muted)] bg-[var(--bg-canvas)]">
+                            <th className="px-5 py-2.5 font-semibold w-8"></th>
                             <th className="px-5 py-2.5 font-semibold">Group</th>
                             <th className="px-5 py-2.5 font-semibold">Artifact</th>
                             <th className="px-5 py-2.5 font-semibold">Version</th>
                             <th className="px-5 py-2.5 font-semibold">Scope</th>
+                            <th className="px-5 py-2.5 font-semibold">Declared in</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[var(--border-hairline)] font-mono">
-                          {extDeps.map((dep, idx) => (
-                            <tr key={idx} className="hover:bg-[var(--bg-subtle)]">
-                              <td className="px-5 py-2.5 text-[var(--text-secondary)]">{dep.group_id}</td>
-                              <td className="px-5 py-2.5 text-[var(--text-primary)] font-semibold">
-                                {dep.artifact_id}
-                              </td>
-                              <td className="px-5 py-2.5 text-[var(--text-secondary)]">{dep.version || '—'}</td>
-                              <td className="px-5 py-2.5">
-                                <Badge tone="neutral">{dep.scope}</Badge>
-                              </td>
-                            </tr>
-                          ))}
+                          {extDeps.map((dep, idx) => {
+                            const depKey = `${dep.group_id}:${dep.artifact_id}:${idx}`;
+                            const isOpen = Boolean(expandedDeps[depKey]);
+                            const snippetLines = (dep.snippet || '').split('\n');
+                            return (
+                              <React.Fragment key={depKey}>
+                                <tr
+                                  onClick={() =>
+                                    setExpandedDeps((prev) => ({ ...prev, [depKey]: !prev[depKey] }))
+                                  }
+                                  className={`cursor-pointer transition-colors ${
+                                    isOpen ? 'bg-[var(--accent-soft)]' : 'hover:bg-[var(--bg-subtle)]'
+                                  }`}
+                                >
+                                  <td className="pl-4 py-3 text-[var(--text-muted)]">
+                                    {isOpen ? (
+                                      <ChevronDown className="w-4 h-4 text-[var(--accent)]" />
+                                    ) : (
+                                      <ChevronRight className="w-4 h-4" />
+                                    )}
+                                  </td>
+                                  <td className="px-5 py-3 text-[var(--text-secondary)]">{dep.group_id}</td>
+                                  <td className="px-5 py-3 text-[var(--text-primary)] font-semibold">
+                                    {dep.artifact_id}
+                                  </td>
+                                  <td className="px-5 py-3 text-[var(--text-secondary)]">{dep.version || '—'}</td>
+                                  <td className="px-5 py-3">
+                                    <Badge tone="neutral">{dep.scope}</Badge>
+                                  </td>
+                                  <td className="px-5 py-3 text-[var(--accent-ink)] text-[12.5px]">
+                                    {dep.file_path
+                                      ? `${dep.file_path}${dep.line_start ? `:${dep.line_start}` : ''}`
+                                      : '—'}
+                                  </td>
+                                </tr>
+                                {isOpen && (
+                                  <tr>
+                                    <td colSpan={6} className="p-0 bg-[var(--bg-canvas)]">
+                                      <div className="step-reveal px-6 py-4 space-y-2.5">
+                                        <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px] font-mono text-[var(--text-muted)]">
+                                          <span>
+                                            {dep.file_path || 'Build file'}
+                                            {dep.line_start
+                                              ? ` (L${dep.line_start}–${dep.line_end || dep.line_start})`
+                                              : ''}
+                                          </span>
+                                          <button
+                                            type="button"
+                                            onClick={() => setActiveSection('file_tree')}
+                                            className="text-[var(--accent-ink)] font-semibold hover:underline"
+                                          >
+                                            Open in Files →
+                                          </button>
+                                        </div>
+                                        {dep.snippet ? (
+                                          <div className="rounded-[9px] bg-[var(--bg-surface)] border border-[var(--border-strong)] p-3 overflow-x-auto text-[12.5px] leading-[1.6]">
+                                            {snippetLines.map((ln, li) => (
+                                              <div key={li} className="flex gap-4">
+                                                <span className="w-9 text-right select-none text-[var(--text-muted)] tabular flex-shrink-0">
+                                                  {(dep.line_start || 1) + li}
+                                                </span>
+                                                <span className="whitespace-pre text-[var(--text-primary)]">
+                                                  {ln || ' '}
+                                                </span>
+                                              </div>
+                                            ))}
+                                          </div>
+                                        ) : (
+                                          <div className="text-[13px] text-[var(--text-muted)] font-sans">
+                                            No raw build declaration snippet recorded for this dependency.
+                                          </div>
+                                        )}
+                                      </div>
+                                    </td>
+                                  </tr>
+                                )}
+                              </React.Fragment>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
@@ -959,7 +1058,7 @@ export default function DocsWorkspace({
               </div>
             )}
 
-            {/* 3. TWO-TIER BUGS & STATIC HINTS */}
+            {/* 3. TWO-TIER BUGS & STATIC HINTS (Dynamic Non-Hardcoded Explanation) */}
             {activeSection === 'bugs' && (
               <div key="bugs" className="panel-enter space-y-8">
                 <PageHeader
@@ -1017,20 +1116,22 @@ export default function DocsWorkspace({
                       ))}
                     </div>
                   ) : (
-                    <Card className="p-5 bg-[var(--accent-soft)] border-[var(--accent-border)] flex flex-wrap items-center justify-between gap-4">
+                    <Card className="p-5 bg-[var(--bg-subtle)] border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-4">
                       <div className="space-y-1 max-w-2xl">
                         <div className="text-[15px] font-semibold text-[var(--text-primary)]">
-                          No runtime bugs were verified in offline mode
+                          No verified runtime bugs recorded for {repoDisplay}
                         </div>
                         <p className="text-[14px] text-[var(--text-secondary)] leading-[1.55]">
-                          Auto-Investigator only marks bugs as verified when proven by failing JUnit 5 tests or deep
-                          Gemini source analysis. Add a Gemini API key to run full semantic verification.
+                          Findings are only promoted here when proven by failing JUnit 5 tests or confirmed by Gemini
+                          semantic analysis.
                         </p>
                       </div>
-                      <Button variant="primary" size="sm" onClick={() => setAskOpen(true)}>
-                        <Sparkles className="w-4 h-4" />
-                        <span>Add Gemini Key</span>
-                      </Button>
+                      {!hasGemini && (
+                        <Button variant="primary" size="sm" onClick={onOpenKeys}>
+                          <Sparkles className="w-4 h-4" />
+                          <span>Enable AI Mode</span>
+                        </Button>
+                      )}
                     </Card>
                   )}
                 </div>
@@ -1043,14 +1144,11 @@ export default function DocsWorkspace({
                         <Info className="w-5 h-5 text-[var(--warning)]" strokeWidth={2} />
                         <span>Static Code Smells & Heuristic Hints ({staticHints.length})</span>
                       </h2>
-                      <Badge tone="warning">Unverified offline pattern scan</Badge>
+                      <Badge tone="warning">Unverified offline scan</Badge>
                     </div>
 
                     <div className="px-4 py-3 rounded-[10px] bg-[var(--warning-soft)] border border-[var(--warning-border)] text-[13.5px] text-[var(--warning-ink)] leading-[1.55]">
-                      <strong>Why are these separated?</strong> These matches come from fast offline pattern rules
-                      (e.g., empty <code className="font-mono">catch</code> blocks or <code className="font-mono">==</code>{' '}
-                      against a String literal). In mature libraries like <code className="font-mono">google/gson</code>,
-                      they are frequently intentional low-level idioms — not confirmed bugs.
+                      {dynamicStaticHintSummary}
                     </div>
 
                     <div className="space-y-2.5">
@@ -1110,7 +1208,7 @@ export default function DocsWorkspace({
 
                           <div className="flex flex-wrap items-center gap-2">
                             {isExternalDepBlock ? (
-                              <Badge tone="warning">External Maven/Gradle deps required</Badge>
+                              <Badge tone="warning">Maven / Gradle build required</Badge>
                             ) : (
                               <>
                                 <Badge tone="positive">{run.passed} passed</Badge>
@@ -1129,11 +1227,11 @@ export default function DocsWorkspace({
                           <div className="p-4 rounded-[10px] bg-[var(--warning-soft)] border border-[var(--warning-border)] space-y-3">
                             <p className="text-[14px] text-[var(--warning-ink)] leading-[1.55]">
                               {run.environment_note ||
-                                'This project requires Maven or Gradle to download third-party test libraries before compiling.'}
+                                'This project requires Maven or Gradle to resolve its modules and third-party libraries before compiling.'}
                             </p>
                             <div>
                               <div className="text-[12.5px] font-semibold text-[var(--warning-ink)] mb-1.5">
-                                Missing external packages ({run.missing_dependencies.length})
+                                Detected build requirements ({run.missing_dependencies.length})
                               </div>
                               <div className="flex flex-wrap gap-1.5">
                                 {run.missing_dependencies.map((pkg) => (
@@ -1231,7 +1329,7 @@ export default function DocsWorkspace({
               </div>
             )}
 
-            {/* 5. CHANGES & PULL REQUEST (Preview Default + AI Security & Risk Review) */}
+            {/* 5. CHANGES & PULL REQUEST (Adaptive Ratio: 7/5 when diffs exist, Full-Width PR when empty) */}
             {activeSection === 'changes' && (
               <div key="changes" className="panel-enter space-y-6">
                 <PageHeader
@@ -1258,66 +1356,55 @@ export default function DocsWorkspace({
                   }
                 />
 
-                {/* AI PR & Security Risk Audit Result */}
-                {(prReview || prReviewError) && (
+                {/* AI PR & Security Risk Audit Result (only renders when review succeeds — never shifts layout on error) */}
+                {prReview && (
                   <Card className="p-5 border-[var(--accent-border)] bg-[var(--accent-soft)] space-y-3">
-                    {prReviewError ? (
-                      <div className="flex flex-wrap items-center justify-between gap-3 text-[14px] text-[var(--warning-ink)]">
-                        <span>{prReviewError}</span>
-                        <Button size="sm" variant="primary" onClick={() => setAskOpen(true)}>
-                          Add Gemini Key
-                        </Button>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-[16px] font-semibold text-[var(--text-primary)]">
+                        <Sparkles className="w-4 h-4 text-[var(--accent)]" />
+                        <span>AI Pre-Merge & Security Risk Review</span>
                       </div>
-                    ) : (
-                      <>
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 text-[16px] font-semibold text-[var(--text-primary)]">
-                            <Sparkles className="w-4 h-4 text-[var(--accent)]" />
-                            <span>AI Pre-Merge & Security Risk Review</span>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <Badge
-                              tone={
-                                prReview.risk_level === 'low'
-                                  ? 'positive'
-                                  : prReview.risk_level === 'high'
-                                  ? 'negative'
-                                  : 'warning'
-                              }
-                            >
-                              Risk: {prReview.risk_level}
-                            </Badge>
-                            {prReview.model && <Badge tone="neutral">{prReview.model}</Badge>}
-                          </div>
-                        </div>
+                      <div className="flex items-center gap-2">
+                        <Badge
+                          tone={
+                            prReview.risk_level === 'low'
+                              ? 'positive'
+                              : prReview.risk_level === 'high'
+                              ? 'negative'
+                              : 'warning'
+                          }
+                        >
+                          Risk: {prReview.risk_level}
+                        </Badge>
+                        {prReview.model && <Badge tone="neutral">{prReview.model}</Badge>}
+                      </div>
+                    </div>
 
-                        <p className="text-[14.5px] text-[var(--text-primary)] leading-[1.55]">{prReview.summary}</p>
+                    <p className="text-[14.5px] text-[var(--text-primary)] leading-[1.55]">{prReview.summary}</p>
 
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
-                          {[
-                            { title: 'Security checks', items: prReview.security_checks },
-                            { title: 'Regression risks', items: prReview.regression_risks },
-                            { title: 'Suggested improvements', items: prReview.suggested_improvements },
-                          ].map((col) => (
-                            <div
-                              key={col.title}
-                              className="p-3.5 rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-1.5"
-                            >
-                              <div className="text-[13px] font-semibold text-[var(--accent-ink)]">{col.title}</div>
-                              {col.items?.length > 0 ? (
-                                <ul className="list-disc pl-4 space-y-1 text-[13px] text-[var(--text-secondary)]">
-                                  {col.items.map((it, i) => (
-                                    <li key={i}>{it}</li>
-                                  ))}
-                                </ul>
-                              ) : (
-                                <div className="text-[13px] text-[var(--text-muted)]">None flagged.</div>
-                              )}
-                            </div>
-                          ))}
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+                      {[
+                        { title: 'Security checks', items: prReview.security_checks },
+                        { title: 'Regression risks', items: prReview.regression_risks },
+                        { title: 'Suggested improvements', items: prReview.suggested_improvements },
+                      ].map((col) => (
+                        <div
+                          key={col.title}
+                          className="p-3.5 rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-1.5"
+                        >
+                          <div className="text-[13px] font-semibold text-[var(--accent-ink)]">{col.title}</div>
+                          {col.items?.length > 0 ? (
+                            <ul className="list-disc pl-4 space-y-1 text-[13px] text-[var(--text-secondary)]">
+                              {col.items.map((it, i) => (
+                                <li key={i}>{it}</li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <div className="text-[13px] text-[var(--text-muted)]">None flagged.</div>
+                          )}
                         </div>
-                      </>
-                    )}
+                      ))}
+                    </div>
                   </Card>
                 )}
 
@@ -1339,15 +1426,31 @@ export default function DocsWorkspace({
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                  {/* Left 6 Cols: Unified Diff */}
-                  <div className="lg:col-span-6 space-y-3 min-w-0">
-                    <h2 className="text-[17px] font-semibold text-[var(--text-primary)]">Unified diff</h2>
-                    <DiffViewer diff={report?.git_diff} />
+                {/* Compact status bar when no unified diff exists so PR Composer gets full width */}
+                {!hasDiff && (
+                  <div className="px-4 py-3 rounded-[10px] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2 text-[13.5px] text-[var(--text-secondary)]">
+                    <div className="flex items-center gap-2">
+                      <Info className="w-4 h-4 text-[var(--accent)] flex-shrink-0" />
+                      <span>
+                        <strong className="text-[var(--text-primary)] font-semibold">Unified diff:</strong> No code
+                        patches were applied during this run (unified diffs appear here whenever verified fixes or
+                        JUnit tests modify repository files).
+                      </span>
+                    </div>
                   </div>
+                )}
 
-                  {/* Right 6 Cols: Spacious Pull Request Composer (Preview Default!) */}
-                  <div className="lg:col-span-6 space-y-3 min-w-0">
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                  {/* Left 7 Cols (~60%): Unified Diff when present */}
+                  {hasDiff && (
+                    <div className="lg:col-span-7 space-y-3 min-w-0">
+                      <h2 className="text-[17px] font-semibold text-[var(--text-primary)]">Unified diff</h2>
+                      <DiffViewer diff={report?.git_diff} />
+                    </div>
+                  )}
+
+                  {/* Right 5 Cols (or Full 12 Cols when no diff exists): Pull Request Composer */}
+                  <div className={`${hasDiff ? 'lg:col-span-5' : 'lg:col-span-12'} space-y-3 min-w-0`}>
                     <div className="flex items-center justify-between gap-2">
                       <h2 className="text-[17px] font-semibold text-[var(--text-primary)]">Pull request composer</h2>
                       {prPreview?.branch_name && <Badge tone="accent">{prPreview.branch_name}</Badge>}
@@ -1377,13 +1480,6 @@ export default function DocsWorkspace({
                         </div>
                       ) : (
                         <form onSubmit={handleCreatePR} className="space-y-4">
-                          {report?.is_demo && (
-                            <div className="px-3.5 py-2.5 rounded-[8px] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-[13.5px] text-[var(--text-secondary)]">
-                              Previewing PR payload for the local demo repo. Run against a public GitHub URL with a
-                              GitHub token to open a live pull request.
-                            </div>
-                          )}
-
                           <div className="space-y-1.5">
                             <label className="block text-[13.5px] font-semibold text-[var(--text-primary)]">Title</label>
                             <input
@@ -1400,7 +1496,6 @@ export default function DocsWorkspace({
                               <label className="text-[13.5px] font-semibold text-[var(--text-primary)]">
                                 Description
                               </label>
-                              {/* Preview is FIRST and DEFAULT, Write is second */}
                               <div className="inline-flex bg-[var(--bg-subtle)] p-0.5 rounded-[8px] border border-[var(--border-hairline)] text-[12.5px]">
                                 <button
                                   type="button"
@@ -1428,7 +1523,7 @@ export default function DocsWorkspace({
                             </div>
 
                             {prTab === 'preview' ? (
-                              <div className="min-h-[380px] max-h-[500px] overflow-y-auto p-4 rounded-[9px] bg-[var(--bg-canvas)] border border-[var(--border-hairline)]">
+                              <div className="min-h-[380px] max-h-[520px] overflow-y-auto p-5 rounded-[9px] bg-[var(--bg-canvas)] border border-[var(--border-hairline)]">
                                 <MarkdownViewer content={prBody} />
                               </div>
                             ) : (
@@ -1441,21 +1536,19 @@ export default function DocsWorkspace({
                             )}
                           </div>
 
-                          {!report?.is_demo && (
-                            <div className="space-y-1.5">
-                              <label className="block text-[13.5px] font-semibold text-[var(--text-primary)]">
-                                GitHub personal access token
-                              </label>
-                              <input
-                                type="password"
-                                value={prToken}
-                                onChange={(e) => setPrToken(e.target.value)}
-                                placeholder="ghp_... (optional if GITHUB_TOKEN is set on server)"
-                                className="w-full h-10 px-3.5 text-[13.5px] font-mono bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-[8px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
-                                autoComplete="off"
-                              />
-                            </div>
-                          )}
+                          <div className="space-y-1.5">
+                            <label className="block text-[13.5px] font-semibold text-[var(--text-primary)]">
+                              GitHub personal access token
+                            </label>
+                            <input
+                              type="password"
+                              value={prToken}
+                              onChange={(e) => setPrToken(e.target.value)}
+                              placeholder="ghp_... (optional if locked in API keys or server .env)"
+                              className="w-full h-10 px-3.5 text-[13.5px] font-mono bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-[8px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                              autoComplete="new-password"
+                            />
+                          </div>
 
                           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--border-hairline)]">
                             <label className="inline-flex items-center gap-2 text-[13.5px] text-[var(--text-secondary)] cursor-pointer">
@@ -1472,7 +1565,7 @@ export default function DocsWorkspace({
                               type="submit"
                               variant="primary"
                               size="md"
-                              disabled={prSubmitting || report?.is_demo || !report?.git_diff}
+                              disabled={prSubmitting || !hasDiff}
                             >
                               {prSubmitting ? (
                                 <>
@@ -1497,7 +1590,7 @@ export default function DocsWorkspace({
               </div>
             )}
 
-            {/* 6. AGENT TOOL TRACE + LATENCY BREAKDOWN */}
+            {/* 6. AGENT TOOL TRACE */}
             {activeSection === 'trace' && (
               <div key="trace" className="panel-enter space-y-5">
                 <PageHeader
@@ -1559,26 +1652,20 @@ export default function DocsWorkspace({
               </div>
             )}
 
-            {/* 7. REPOSITORY FILES */}
+            {/* 7. INTERACTIVE COLLAPSIBLE FILE TREE */}
             {activeSection === 'file_tree' && (
               <div key="file_tree" className="panel-enter space-y-5">
                 <PageHeader
                   title="Repository Files"
                   repoName={repoDisplay}
-                  meta={`Showing ${filteredTree.length} files`}
+                  meta={`${report?.file_tree?.length || 0} indexed files · click any file to view its code`}
                 />
 
-                <Card className="p-2 max-h-[680px] overflow-y-auto divide-y divide-[var(--border-hairline)] font-mono text-[13.5px] border-[var(--border-strong)]">
-                  {filteredTree.map((filePath, idx) => (
-                    <div
-                      key={idx}
-                      className="flex items-center gap-2.5 py-2.5 px-3 rounded-[6px] hover:bg-[var(--bg-subtle)] text-[var(--text-primary)]"
-                    >
-                      <FileCode2 className="w-4 h-4 text-[var(--accent)] flex-shrink-0" strokeWidth={1.75} />
-                      <span className="truncate">{filePath}</span>
-                    </div>
-                  ))}
-                </Card>
+                <FileTreeExplorer
+                  jobId={jobId}
+                  fileTree={report?.file_tree || []}
+                  globalSearch={searchQuery}
+                />
               </div>
             )}
           </div>
@@ -1591,15 +1678,11 @@ export default function DocsWorkspace({
         jobId={jobId}
         report={report}
         apiKey={apiKey}
-        onUpdateApiKey={onUpdateApiKey}
+        onOpenKeys={onOpenKeys}
         onJumpToClass={handleJumpToClass}
       />
 
-      <GuideModal
-        isOpen={guideOpen}
-        onClose={() => setGuideOpen(false)}
-        onOpenKeys={() => setAskOpen(true)}
-      />
+      <GuideModal isOpen={guideOpen} onClose={() => setGuideOpen(false)} onOpenKeys={onOpenKeys} />
     </div>
   );
 }

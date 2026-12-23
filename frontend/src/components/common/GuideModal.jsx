@@ -1,63 +1,78 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Sparkles, BookOpen, Cpu, ShieldCheck, KeyRound, GitPullRequest } from 'lucide-react';
+import { BookOpen, Check, Cpu, KeyRound, Sparkles, X } from 'lucide-react';
 import { Button, Badge } from '../ui/primitives';
+
+const WORKFLOW_STEPS = [
+  {
+    num: '01',
+    title: 'Clone & Index in Parallel',
+    body: 'Performs a shallow cached Git clone and parses every Java class, method body, build file, and internal class-to-class dependency edge in one parallel pass.',
+  },
+  {
+    num: '02',
+    title: 'Separate Real Bugs from Hints',
+    body: 'Without an API key, offline pattern hints are clearly separated as unverified code smells. With a Gemini key, the AI reads surrounding code and writes tests to confirm real bugs.',
+  },
+  {
+    num: '03',
+    title: 'Compile & Run Real JUnit 5 Tests',
+    body: 'Executes real OpenJDK (javac + java) and JUnit 5 tests to capture real stack traces, verify fixes turn failing tests green, or flag multi-module Maven requirements cleanly.',
+  },
+  {
+    num: '04',
+    title: 'Inspect, Ask AI & Open PRs',
+    body: 'Browse the zoomable architecture graph, click any method or build dependency to view its code, ask AI questions with file citations, audit diffs, and open GitHub Pull Requests.',
+  },
+];
 
 const GLOSSARY_ITEMS = [
   {
-    term: 'JDK (Java Development Kit)',
-    plain:
-      'The official Java compiler (javac) and runtime (java) installed on the server. Auto-Investigator uses a real JDK — not simulated output — to compile repositories and run tests.',
+    term: 'JDK & JVM',
+    plain: 'The Java Development Kit (javac compiler + java runtime) installed on the server to compile and run real tests.',
   },
   {
     term: 'JUnit 5',
-    plain:
-      'Java’s standard automated testing framework. The agent writes real @Test methods, executes them to prove a bug fails, patches the code, and re-runs them to prove the fix passes.',
+    plain: 'Java’s standard unit testing framework used to prove a bug fails before a fix and passes afterward.',
   },
   {
-    term: 'AST & Class Dependency Graph',
-    plain:
-      'A map of every Java class, interface, enum, method signature, and which classes depend on each other — rendered as an interactive zoomable architecture diagram.',
+    term: 'Class Dependency Graph',
+    plain: 'An interactive Mermaid map showing which Java classes call or reference one another.',
   },
   {
-    term: 'Test-Verified Bugs vs. Static Hints',
-    plain:
-      'Test-Verified Bugs are proven by failing-then-passing JUnit 5 tests (or verified by Gemini AI reading full source). Static Hints are fast offline pattern matches (like empty catch blocks) that may be intentional in large libraries like google/gson.',
+    term: 'External Build Dependencies',
+    plain: 'Third-party libraries declared in pom.xml (Maven) or build.gradle (Gradle). Click any row to view its build config snippet.',
   },
   {
-    term: 'Maven / Gradle Dependencies',
-    plain:
-      'External third-party Java libraries declared in pom.xml or build.gradle. Standalone repos compile directly with javac; repos importing external Maven packages need Maven/Gradle or Docker to compile their full suite.',
+    term: 'Unified Diff',
+    plain: 'Git’s line-by-line patch format showing removed (-) and added (+) lines for any proposed code fix.',
   },
   {
-    term: 'Unified Diff & Pull Request (PR)',
-    plain:
-      'A line-by-line patch showing exact removed (-) and added (+) lines. With a GitHub token, Auto-Investigator can fork/branch the repo, commit verified fixes, and open a real GitHub Pull Request.',
+    term: 'Verified Bugs vs. Static Hints',
+    plain: 'Verified bugs are proven by tests or AI code analysis; static hints are fast offline regex matches that may be intentional idioms.',
   },
 ];
 
-const PIPELINE_STEPS = [
-  '1. Clone & Cache — Shallow single-branch clone with local mirror caching for instant repeat runs.',
-  '2. Parse & Graph — Parallel Java indexing extracts classes, methods, line bounds, and dependency edges.',
-  '3. Investigate — Runs static risk heuristics locally, or a full multi-turn Gemini tool-calling agent with an API key.',
-  '4. Test on Real JVM — Generates JUnit 5 regression tests and runs them on OpenJDK to capture real stack traces.',
-  '5. Patch & Verify — Applies surgical code fixes and re-runs JUnit 5 to prove failing tests turn green.',
-  '6. Review & Open PR — Generates a PR description, optional AI security/risk audit, and 1-click GitHub PR creation.',
+const COMPARISON_ROWS = [
+  { feature: 'Java class index, method snippets & dependency graph', offline: 'Included', ai: 'Included' },
+  { feature: 'Interactive collapsible file tree & pom.xml snippets', offline: 'Included', ai: 'Included' },
+  { feature: 'Real OpenJDK + JUnit 5 execution (standalone repos)', offline: 'Included', ai: 'Included' },
+  { feature: 'Multi-turn autonomous bug verification & patching', offline: 'Static hints only', ai: 'Full Gemini Agent' },
+  { feature: 'Ask the Codebase Q&A with clickable file citations', offline: 'Requires key', ai: 'Unlocked' },
+  { feature: '1-click Method Explainer & JUnit 5 Test Generator', offline: 'Requires key', ai: 'Unlocked' },
+  { feature: 'AI Pre-Merge Security & Regression Risk Review', offline: 'Requires key', ai: 'Unlocked' },
 ];
 
 export default function GuideModal({ isOpen, onClose, onOpenKeys }) {
+  const [tab, setTab] = useState('workflow'); // 'workflow' | 'glossary' | 'modes'
+
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e) => {
       if (e.key === 'Escape') onClose();
     };
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
     window.addEventListener('keydown', onKey);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener('keydown', onKey);
-    };
+    return () => window.removeEventListener('keydown', onKey);
   }, [isOpen, onClose]);
 
   if (!isOpen) return null;
@@ -72,141 +87,147 @@ export default function GuideModal({ isOpen, onClose, onOpenKeys }) {
       aria-label="Auto-Investigator Guide"
     >
       <div
-        className="panel-enter w-full max-w-3xl max-h-[88vh] bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-[16px] shadow-float flex flex-col overflow-hidden"
+        className="modal-enter w-full max-w-5xl bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-[16px] shadow-float flex flex-col overflow-hidden max-h-[84vh]"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
-        <div className="px-6 py-4 border-b border-[var(--border-hairline)] flex items-center justify-between gap-4 bg-[var(--bg-subtle)]">
+        {/* Clean Wide Header + Inline Tab Switcher */}
+        <div className="px-6 py-4 border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)] flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
             <BookOpen className="w-5 h-5 text-[var(--accent)]" strokeWidth={1.75} />
-            <div>
-              <h2 className="text-[19px] font-semibold text-[var(--text-primary)] leading-tight">
-                How Auto-Investigator Works
-              </h2>
-              <p className="text-[13px] text-[var(--text-secondary)]">
-                Plain-English guide to every feature, term, and API key upgrade
-              </p>
-            </div>
+            <h2 className="text-[19px] font-semibold text-[var(--text-primary)]">Guide</h2>
           </div>
+
+          <div className="inline-flex bg-[var(--bg-canvas)] p-1 rounded-[9px] border border-[var(--border-hairline)] text-[13.5px]">
+            {[
+              { id: 'workflow', label: 'How it works' },
+              { id: 'glossary', label: 'Glossary' },
+              { id: 'modes', label: 'Offline vs AI Mode' },
+            ].map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTab(item.id)}
+                className={`px-3.5 py-1.5 rounded-[7px] font-medium transition-colors whitespace-nowrap ${
+                  tab === item.id
+                    ? 'bg-[var(--accent)] text-white font-semibold shadow-card'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-[8px] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)] transition-colors"
+            className="p-2 rounded-[8px] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)]"
             aria-label="Close guide"
           >
             <X className="w-5 h-5" strokeWidth={1.75} />
           </button>
         </div>
 
-        {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto px-6 py-6 space-y-7">
-          {/* API Key Spotlight */}
-          <div className="p-5 rounded-[12px] bg-[var(--accent-soft)] border border-[var(--accent-border)] space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-[var(--accent)]" strokeWidth={2} />
-                <h3 className="text-[16px] font-semibold text-[var(--text-primary)]">
-                  Free Offline Mode vs. Gemini API Key Mode
-                </h3>
-              </div>
-              <Badge tone="accent">Recommended for full AI power</Badge>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[14px]">
-              <div className="p-3.5 rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-1.5">
-                <div className="font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
-                  <Cpu className="w-4 h-4 text-[var(--text-muted)]" />
-                  <span>Without an API key (Offline + JDK)</span>
-                </div>
-                <ul className="text-[13.5px] text-[var(--text-secondary)] space-y-1 list-disc pl-4">
-                  <li>Maps Java classes, methods, snippets & dependency graph</li>
-                  <li>Runs real OpenJDK + JUnit 5 fail → pass on standalone repos</li>
-                  <li>Flags offline Static Hints (clearly labeled as unverified)</li>
-                </ul>
-              </div>
-
-              <div className="p-3.5 rounded-[10px] bg-[var(--bg-surface)] border border-[var(--accent-border)] space-y-1.5">
-                <div className="font-semibold text-[var(--accent-ink)] flex items-center gap-1.5">
-                  <Sparkles className="w-4 h-4 text-[var(--accent)]" />
-                  <span>With a Gemini API key (Smarter AI Suite)</span>
-                </div>
-                <ul className="text-[13.5px] text-[var(--text-secondary)] space-y-1 list-disc pl-4">
-                  <li>
-                    <strong className="text-[var(--text-primary)]">Autonomous bug hunting:</strong> reads full files, writes custom JUnit tests & fixes real logic bugs
-                  </li>
-                  <li>
-                    <strong className="text-[var(--text-primary)]">Ask the Codebase:</strong> chat drawer with clickable file:line citations
-                  </li>
-                  <li>
-                    <strong className="text-[var(--text-primary)]">Method Explainer & Test Gen:</strong> 1-click AI breakdown or JUnit test on any method
-                  </li>
-                  <li>
-                    <strong className="text-[var(--text-primary)]">AI PR Risk Review:</strong> security, concurrency & regression audit before merging
-                  </li>
-                </ul>
-              </div>
-            </div>
-
-            {onOpenKeys && (
-              <div className="pt-1">
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={() => {
-                    onClose();
-                    onOpenKeys();
-                  }}
-                >
-                  <KeyRound className="w-4 h-4" strokeWidth={1.75} />
-                  <span>Add Gemini API key or GitHub token</span>
-                </Button>
-              </div>
-            )}
-          </div>
-
-          {/* Pipeline Overview */}
-          <div className="space-y-3">
-            <h3 className="text-[16px] font-semibold text-[var(--text-primary)] flex items-center gap-2">
-              <GitPullRequest className="w-4 h-4 text-[var(--accent)]" strokeWidth={1.75} />
-              <span>End-to-End Investigation Pipeline</span>
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {PIPELINE_STEPS.map((step, i) => (
+        {/* Spacious Landscape Body */}
+        <div className="flex-1 overflow-y-auto p-6">
+          {tab === 'workflow' && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {WORKFLOW_STEPS.map((step) => (
                 <div
-                  key={i}
-                  className="p-3 rounded-[10px] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-[13.5px] text-[var(--text-secondary)] leading-[1.5]"
+                  key={step.num}
+                  className="p-5 rounded-[12px] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] space-y-2"
                 >
-                  <strong className="text-[var(--text-primary)] font-semibold">
-                    {step.split(' — ')[0]}
-                  </strong>
-                  <span> — {step.split(' — ')[1]}</span>
+                  <div className="flex items-center gap-2.5">
+                    <span className="font-mono text-[13px] font-semibold px-2 py-0.5 rounded-[6px] bg-[var(--accent-soft)] text-[var(--accent-ink)] border border-[var(--accent-border)]">
+                      {step.num}
+                    </span>
+                    <h3 className="text-[16px] font-semibold text-[var(--text-primary)]">{step.title}</h3>
+                  </div>
+                  <p className="text-[14px] text-[var(--text-secondary)] leading-[1.55]">{step.body}</p>
                 </div>
               ))}
             </div>
-          </div>
+          )}
 
-          {/* Terminology Glossary */}
-          <div className="space-y-3">
-            <h3 className="text-[16px] font-semibold text-[var(--text-primary)] flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-[var(--accent)]" strokeWidth={1.75} />
-              <span>Key Engineering Terms Explained</span>
-            </h3>
-            <div className="divide-y divide-[var(--border-hairline)] border border-[var(--border-hairline)] rounded-[12px] overflow-hidden">
+          {tab === 'glossary' && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
               {GLOSSARY_ITEMS.map((item) => (
-                <div key={item.term} className="p-4 bg-[var(--bg-surface)] space-y-1">
-                  <div className="text-[14.5px] font-semibold text-[var(--accent-ink)] font-mono">
+                <div
+                  key={item.term}
+                  className="p-4 rounded-[12px] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] space-y-1.5"
+                >
+                  <div className="text-[14.5px] font-semibold font-mono text-[var(--accent-ink)]">
                     {item.term}
                   </div>
                   <p className="text-[14px] text-[var(--text-secondary)] leading-[1.55]">{item.plain}</p>
                 </div>
               ))}
             </div>
-          </div>
+          )}
+
+          {tab === 'modes' && (
+            <div className="space-y-4">
+              <div className="border border-[var(--border-hairline)] rounded-[12px] overflow-hidden">
+                <table className="w-full text-left border-collapse text-[14px]">
+                  <thead>
+                    <tr className="bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)]">
+                      <th className="px-4 py-3 font-semibold text-[var(--text-primary)]">Capability</th>
+                      <th className="px-4 py-3 font-semibold text-[var(--text-secondary)] w-44">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Cpu className="w-4 h-4" />
+                          <span>Offline + JDK</span>
+                        </span>
+                      </th>
+                      <th className="px-4 py-3 font-semibold text-[var(--accent-ink)] w-48">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Sparkles className="w-4 h-4" />
+                          <span>Gemini AI Mode</span>
+                        </span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-hairline)]">
+                    {COMPARISON_ROWS.map((row) => (
+                      <tr key={row.feature} className="bg-[var(--bg-surface)]">
+                        <td className="px-4 py-3 text-[var(--text-primary)] font-medium">{row.feature}</td>
+                        <td className="px-4 py-3 text-[var(--text-muted)] font-mono text-[13px]">{row.offline}</td>
+                        <td className="px-4 py-3 font-mono text-[13px]">
+                          <Badge tone={row.ai === 'Included' ? 'neutral' : 'accent'}>
+                            <Check className="w-3.5 h-3.5" />
+                            <span>{row.ai}</span>
+                          </Badge>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {onOpenKeys && (
+                <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-[12px] bg-[var(--accent-soft)] border border-[var(--accent-border)]">
+                  <span className="text-[14px] text-[var(--text-primary)] font-medium">
+                    Add a Gemini API key to switch into full AI Mode (locked with asterisks immediately).
+                  </span>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => {
+                      onClose();
+                      onOpenKeys();
+                    }}
+                  >
+                    <KeyRound className="w-4 h-4" />
+                    <span>Open API Keys</span>
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
-        {/* Footer */}
+        {/* Compact Footer */}
         <div className="px-6 py-3.5 border-t border-[var(--border-hairline)] bg-[var(--bg-subtle)] flex items-center justify-between text-[13px] text-[var(--text-muted)]">
-          <span>Tip: Press Esc anytime to close dialogs or fullscreen diagrams.</span>
+          <span>Press Esc to close anytime.</span>
           <Button variant="primary" size="sm" onClick={onClose}>
             Got it
           </Button>

@@ -3,8 +3,12 @@ import axios from 'axios';
 import LandingPage from './components/landing/LandingPage';
 import LiveProgress from './components/progress/LiveProgress';
 import DocsWorkspace from './components/workspace/DocsWorkspace';
+import ApiKeysModal from './components/common/ApiKeysModal';
+import { useToast } from './context/ToastContext';
 
 export default function App() {
+  const { showToast } = useToast();
+
   const [viewState, setViewState] = useState('IDLE'); // 'IDLE' | 'PROCESSING' | 'WORKSPACE'
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [jobId, setJobId] = useState(null);
@@ -17,6 +21,10 @@ export default function App() {
   const [report, setReport] = useState(null);
   const [toolTrace, setToolTrace] = useState([]);
   const [prPreview, setPrPreview] = useState(null);
+
+  const [health, setHealth] = useState(null);
+  const [keysModalOpen, setKeysModalOpen] = useState(false);
+
   const [savedApiKey, setSavedApiKey] = useState(() => {
     try {
       return (localStorage.getItem('user_gemini_api_key') || '').trim();
@@ -24,9 +32,57 @@ export default function App() {
       return '';
     }
   });
-  const [savedGithubToken, setSavedGithubToken] = useState('');
+  const [savedGithubToken, setSavedGithubToken] = useState(() => {
+    try {
+      return (sessionStorage.getItem('user_github_token') || '').trim();
+    } catch {
+      return '';
+    }
+  });
 
   const eventSourceRef = useRef(null);
+
+  useEffect(() => {
+    axios
+      .get('/api/health')
+      .then((res) => setHealth(res.data))
+      .catch(() => {});
+  }, []);
+
+  const hasGemini = Boolean(savedApiKey || health?.gemini_configured);
+
+  const handleSaveApiKey = useCallback(
+    (nextKey) => {
+      const clean = (nextKey || '').trim().replace(/\s+/g, '');
+      setSavedApiKey(clean);
+      try {
+        if (clean) localStorage.setItem('user_gemini_api_key', clean);
+        else localStorage.removeItem('user_gemini_api_key');
+      } catch {
+        /* ignore */
+      }
+      if (clean) {
+        showToast({
+          title: 'AI Mode activated',
+          message: 'Gemini API key locked with asterisks. AI features are now unlocked.',
+          tone: 'positive',
+          duration: 4000,
+        });
+      }
+    },
+    [showToast]
+  );
+
+  const handleSaveGithubToken = useCallback((nextToken) => {
+    const clean = (nextToken || '').trim().replace(/\s+/g, '');
+    setSavedGithubToken(clean);
+    try {
+      if (clean) sessionStorage.setItem('user_github_token', clean);
+      else sessionStorage.removeItem('user_github_token');
+    } catch {
+      /* ignore */
+    }
+  }, []);
 
   const applyJobPayload = useCallback((data, eventSource = null) => {
     if (!data) return;
@@ -72,7 +128,7 @@ export default function App() {
     [applyJobPayload]
   );
 
-  const startJob = async ({ repoUrl, apiKey, githubToken }) => {
+  const startJob = async ({ repoUrl }) => {
     setError(null);
     setIsSubmitting(true);
     setRepoTarget(repoUrl);
@@ -80,8 +136,6 @@ export default function App() {
     setReport(null);
     setPrPreview(null);
     setDownloadUrl(null);
-    if (apiKey !== undefined) setSavedApiKey(apiKey || '');
-    setSavedGithubToken(githubToken || '');
 
     setStatus('QUEUED');
     setProgress(5);
@@ -91,8 +145,8 @@ export default function App() {
     try {
       const response = await axios.post('/api/job', {
         repo_url: repoUrl,
-        api_key: apiKey || null,
-        github_token: githubToken || null,
+        api_key: savedApiKey || null,
+        github_token: savedGithubToken || null,
       });
       const newJobId = response.data.job_id;
       setJobId(newJobId);
@@ -115,17 +169,6 @@ export default function App() {
   const handlePrCreated = (prResult) => {
     setReport((prev) => (prev ? { ...prev, pull_request: prResult } : prev));
   };
-
-  const handleUpdateApiKey = useCallback((nextKey) => {
-    const clean = (nextKey || '').trim().replace(/\s+/g, '');
-    setSavedApiKey(clean);
-    try {
-      if (clean) localStorage.setItem('user_gemini_api_key', clean);
-      else localStorage.removeItem('user_gemini_api_key');
-    } catch {
-      /* ignore */
-    }
-  }, []);
 
   const handleReset = () => {
     if (eventSourceRef.current) {
@@ -151,39 +194,54 @@ export default function App() {
     };
   }, []);
 
-  if (viewState === 'WORKSPACE' && report) {
-    return (
-      <DocsWorkspace
-        key="workspace"
-        jobId={jobId}
-        report={report}
-        prPreview={prPreview}
-        downloadUrl={downloadUrl}
+  return (
+    <>
+      {viewState === 'WORKSPACE' && report ? (
+        <DocsWorkspace
+          jobId={jobId}
+          report={report}
+          prPreview={prPreview}
+          downloadUrl={downloadUrl}
+          apiKey={savedApiKey}
+          hasGemini={hasGemini}
+          defaultGithubToken={savedGithubToken}
+          onOpenKeys={() => setKeysModalOpen(true)}
+          onPrCreated={handlePrCreated}
+          onReset={handleReset}
+        />
+      ) : viewState === 'PROCESSING' ? (
+        <LiveProgress
+          repoTarget={repoTarget}
+          status={status}
+          progress={progress}
+          message={message}
+          error={error}
+          toolTrace={toolTrace}
+          hasGemini={hasGemini}
+          readyToOpen={Boolean(status === 'COMPLETED' && report)}
+          onReadyForWorkspace={handleReadyForWorkspace}
+          onRetry={handleReset}
+        />
+      ) : (
+        <LandingPage
+          onSubmit={startJob}
+          loading={isSubmitting}
+          hasGemini={hasGemini}
+          apiKeyLocked={Boolean(savedApiKey)}
+          onOpenKeys={() => setKeysModalOpen(true)}
+        />
+      )}
+
+      <ApiKeysModal
+        isOpen={keysModalOpen}
+        onClose={() => setKeysModalOpen(false)}
         apiKey={savedApiKey}
-        onUpdateApiKey={handleUpdateApiKey}
-        defaultGithubToken={savedGithubToken}
-        onPrCreated={handlePrCreated}
-        onReset={handleReset}
+        onSaveApiKey={handleSaveApiKey}
+        githubToken={savedGithubToken}
+        onSaveGithubToken={handleSaveGithubToken}
+        serverGeminiConfigured={Boolean(health?.gemini_configured)}
+        serverGithubConfigured={Boolean(health?.github_configured)}
       />
-    );
-  }
-
-  if (viewState === 'PROCESSING') {
-    return (
-      <LiveProgress
-        key="processing"
-        repoTarget={repoTarget}
-        status={status}
-        progress={progress}
-        message={message}
-        error={error}
-        toolTrace={toolTrace}
-        readyToOpen={Boolean(status === 'COMPLETED' && report)}
-        onReadyForWorkspace={handleReadyForWorkspace}
-        onRetry={handleReset}
-      />
-    );
-  }
-
-  return <LandingPage key="landing" onSubmit={startJob} loading={isSubmitting} />;
+    </>
+  );
 }

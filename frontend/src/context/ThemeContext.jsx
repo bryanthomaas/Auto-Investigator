@@ -27,6 +27,7 @@ export function ThemeProvider({ children }) {
     const root = document.documentElement;
     root.dataset.theme = theme;
     root.style.colorScheme = theme;
+    root.style.backgroundColor = theme === 'dark' ? '#000000' : '#FAFAFA';
     try {
       localStorage.setItem('auto_investigator_theme', theme);
     } catch {

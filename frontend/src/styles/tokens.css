@@ -1,4 +1,4 @@
-/* Light Editorial Paper + OLED HDR Display-P3 Design Tokens */
+/* Light Editorial Paper + Dark HDR Display-P3 Design Tokens */
 
 :root,
 [data-theme='light'] {
@@ -11,12 +11,16 @@
   --bg-sidebar: #F6F7F9;
   --bg-elevated: #FFFFFF;
   --bg-header: rgba(255, 255, 255, 0.92);
-  --bg-overlay: rgba(15, 23, 42, 0.48);
+  --bg-overlay: rgba(15, 23, 42, 0.50);
 
   /* Ink Roles */
   --text-primary: #111318;
   --text-secondary: #475060;
   --text-muted: #687385;
+
+  /* Text Selection */
+  --selection-bg: rgba(37, 99, 235, 0.20);
+  --selection-text: #111318;
 
   /* Hairlines */
   --border-hairline: rgba(17, 19, 24, 0.09);
@@ -50,7 +54,7 @@
 
   --dot-grid: rgba(17, 19, 24, 0.085);
   --shadow-card: 0 1px 2px rgba(17, 19, 24, 0.05);
-  --shadow-float: 0 12px 32px rgba(17, 19, 24, 0.09);
+  --shadow-float: 0 12px 32px rgba(17, 19, 24, 0.10);
 
   /* Radii */
   --radius-tag: 6px;
@@ -58,36 +62,39 @@
   --radius-card: 12px;
   --radius-panel: 16px;
 
-  /* Motion */
-  --ease-ui: cubic-bezier(0.22, 1, 0.36, 1);
-  --dur-fast: 140ms;
-  --dur-med: 220ms;
-  --dur-enter: 340ms;
+  /* Emil Kowalski Motion Tokens (/animate) */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-ui: var(--ease-out);
+  --dur-fast: 150ms;
+  --dur-med: 200ms;
+  --dur-enter: 240ms;
 }
 
-/* OLED True Black Dark Mode */
+/* True-Black OLED Dark Mode */
 [data-theme='dark'] {
   color-scheme: dark;
 
-  /* True #000000 OLED canvas + crisp low-luminance surfaces */
   --bg-canvas: #000000;
   --bg-surface: #0A0A0D;
   --bg-subtle: #141419;
   --bg-sidebar: #050507;
   --bg-elevated: #111116;
-  --bg-header: rgba(0, 0, 0, 0.88);
+  --bg-header: rgba(0, 0, 0, 0.90);
   --bg-overlay: rgba(0, 0, 0, 0.78);
 
-  /* High-legibility OLED Ink */
   --text-primary: #F8FAFC;
   --text-secondary: #B7C0CE;
   --text-muted: #7F8999;
 
-  /* Crisp Hairlines */
+  /* High-Contrast Dark Mode Text Selection */
+  --selection-bg: rgba(59, 130, 246, 0.45);
+  --selection-text: #FFFFFF;
+
   --border-hairline: rgba(255, 255, 255, 0.11);
   --border-strong: rgba(255, 255, 255, 0.22);
 
-  /* Vivid Blue Focal Accent on OLED */
   --accent: #3B82F6;
   --accent-hover: #60A5FA;
   --accent-soft: rgba(59, 130, 246, 0.15);
@@ -118,7 +125,7 @@
   --shadow-float: 0 18px 48px rgba(0, 0, 0, 0.85);
 }
 
-/* HDR / Wide-Gamut Display-P3 Color Optimization for Modern OLED & Retina Panels */
+/* HDR / Wide-Gamut Display-P3 Color Optimization */
 @supports (color: color(display-p3 1 1 1)) {
   :root,
   [data-theme='light'] {

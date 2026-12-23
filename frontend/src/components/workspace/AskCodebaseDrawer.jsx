@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import axios from 'axios';
-import { X, Sparkles, Send, Loader2, KeyRound, ArrowUpRight } from 'lucide-react';
+import { X, Sparkles, Send, Loader2, ArrowUpRight } from 'lucide-react';
 import MarkdownViewer from './MarkdownViewer';
+import { useToast } from '../../context/ToastContext';
 import { Button, Badge } from '../ui/primitives';
 
 export default function AskCodebaseDrawer({
@@ -11,19 +12,28 @@ export default function AskCodebaseDrawer({
   jobId,
   report,
   apiKey,
-  onUpdateApiKey,
+  onOpenKeys,
   onJumpToClass,
 }) {
+  const { showToast } = useToast();
+  const [rendered, setRendered] = useState(false);
+  const [openState, setOpenState] = useState(false);
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
-  const [localKey, setLocalKey] = useState(apiKey || '');
   const scrollRef = useRef(null);
 
+  // Smooth Emil Kowalski drawer enter/exit transitions (transform 380ms --ease-drawer)
   useEffect(() => {
-    setLocalKey(apiKey || '');
-  }, [apiKey]);
+    if (isOpen) {
+      setRendered(true);
+      const raf = requestAnimationFrame(() => setOpenState(true));
+      return () => cancelAnimationFrame(raf);
+    }
+    setOpenState(false);
+    const t = setTimeout(() => setRendered(false), 380);
+    return () => clearTimeout(t);
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -39,7 +49,7 @@ export default function AskCodebaseDrawer({
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   }, [messages, loading]);
 
-  if (!isOpen) return null;
+  if (!rendered) return null;
 
   const topProdClass = (report?.java_index?.classes || []).find((c) => !c.is_test)?.name;
   const suggestedPrompts = [
@@ -47,13 +57,13 @@ export default function AskCodebaseDrawer({
     topProdClass
       ? `What does ${topProdClass} do and what classes depend on it?`
       : 'Which classes have the most dependencies?',
-    'Explain the bugs or static hints found and whether any are false positives.',
+    'Explain the bugs or static hints found and whether any are intentional idioms.',
   ];
 
   const sendQuestion = async (rawQuestion) => {
     const q = (rawQuestion ?? input).trim();
     if (!q || loading) return;
-    setError(null);
+
     const nextHistory = [...messages, { role: 'user', content: q }];
     setMessages(nextHistory);
     setInput('');
@@ -63,7 +73,7 @@ export default function AskCodebaseDrawer({
       const res = await axios.post(`/api/job/${jobId}/ask`, {
         question: q,
         history: messages.slice(-6).map((m) => ({ role: m.role, content: m.content })),
-        api_key: localKey.trim() || null,
+        api_key: apiKey || null,
       });
       setMessages((prev) => [
         ...prev,
@@ -75,8 +85,16 @@ export default function AskCodebaseDrawer({
         },
       ]);
     } catch (err) {
-      const detail = err.response?.data?.detail || 'Gemini request failed. Verify your API key.';
-      setError(detail);
+      const status = err.response?.status;
+      const detail = err.response?.data?.detail || 'Gemini request failed.';
+      setMessages((prev) => prev.slice(0, -1));
+      showToast({
+        title: status === 400 ? 'Gemini API key required' : 'Ask AI unavailable',
+        message: detail,
+        tone: status === 400 ? 'accent' : 'error',
+        actionLabel: status === 400 && onOpenKeys ? 'Add API key' : undefined,
+        onAction: status === 400 && onOpenKeys ? onOpenKeys : undefined,
+      });
     } finally {
       setLoading(false);
     }
@@ -84,7 +102,8 @@ export default function AskCodebaseDrawer({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[120] flex justify-end"
+      data-open={openState}
+      className="drawer-backdrop fixed inset-0 z-[120] flex justify-end"
       style={{ backgroundColor: 'var(--bg-overlay)' }}
       onClick={onClose}
       role="dialog"
@@ -92,7 +111,8 @@ export default function AskCodebaseDrawer({
       aria-label="Ask the Codebase"
     >
       <div
-        className="w-full max-w-xl h-full bg-[var(--bg-surface)] border-l border-[var(--border-strong)] shadow-float flex flex-col"
+        data-open={openState}
+        className="drawer-panel w-full max-w-xl h-full bg-[var(--bg-surface)] border-l border-[var(--border-strong)] shadow-float flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -102,9 +122,12 @@ export default function AskCodebaseDrawer({
               <Sparkles className="w-4.5 h-4.5" strokeWidth={2} />
             </div>
             <div>
-              <h2 className="text-[17px] font-semibold text-[var(--text-primary)] leading-tight">
-                Ask the Codebase
-              </h2>
+              <div className="flex items-center gap-2">
+                <h2 className="text-[17px] font-semibold text-[var(--text-primary)] leading-tight">
+                  Ask AI
+                </h2>
+                <Badge tone="accent">AI Mode</Badge>
+              </div>
               <p className="text-[12.5px] text-[var(--text-muted)] font-mono">
                 Grounded in {report?.java_index?.classes?.length || 0} indexed Java classes
               </p>
@@ -120,27 +143,6 @@ export default function AskCodebaseDrawer({
             <X className="w-5 h-5" strokeWidth={1.75} />
           </button>
         </div>
-
-        {/* Inline API Key Bar when no key stored */}
-        {!localKey && (
-          <div className="px-5 py-3 bg-[var(--accent-soft)] border-b border-[var(--accent-border)] space-y-2">
-            <div className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--accent-ink)]">
-              <KeyRound className="w-3.5 h-3.5" strokeWidth={2} />
-              <span>Enter a Gemini API key to chat with this repository</span>
-            </div>
-            <input
-              type="password"
-              value={localKey}
-              onChange={(e) => {
-                setLocalKey(e.target.value);
-                if (onUpdateApiKey) onUpdateApiKey(e.target.value);
-              }}
-              placeholder="Paste AIza... key (stored locally in your browser)"
-              className="w-full h-9 px-3 text-[13px] font-mono bg-[var(--bg-surface)] border border-[var(--accent-border)] rounded-[8px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
-              autoComplete="off"
-            />
-          </div>
-        )}
 
         {/* Messages */}
         <div ref={scrollRef} className="flex-1 overflow-y-auto px-5 py-5 space-y-4">
@@ -213,12 +215,6 @@ export default function AskCodebaseDrawer({
             <div className="flex items-center gap-2.5 text-[14px] text-[var(--accent-ink)] font-medium p-3 rounded-[10px] bg-[var(--accent-soft)] border border-[var(--accent-border)]">
               <Loader2 className="w-4 h-4 animate-spin" />
               <span>Reading indexed sources and synthesizing answer...</span>
-            </div>
-          )}
-
-          {error && (
-            <div className="p-3.5 rounded-[10px] bg-[var(--negative-soft)] border border-[var(--negative-border)] text-[13.5px] text-[var(--negative-ink)]">
-              {error}
             </div>
           )}
         </div>

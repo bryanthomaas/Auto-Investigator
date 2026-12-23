@@ -7,10 +7,9 @@ import {
   GitPullRequest,
   Terminal,
   FileCode2,
-  Sparkles,
 } from 'lucide-react';
 
-export default function DocsSidebar({ activeSection, onSelectSection, onOpenAskAI, report }) {
+export default function DocsSidebar({ activeSection, onSelectSection, report }) {
   const navItems = [
     { id: 'overview', label: 'Overview', icon: Compass },
     { id: 'classes', label: 'Java classes', icon: Workflow, count: report?.java_index?.classes?.length },
@@ -22,7 +21,7 @@ export default function DocsSidebar({ activeSection, onSelectSection, onOpenAskA
   ];
 
   return (
-    <aside className="w-[252px] flex-shrink-0 bg-[var(--bg-sidebar)] border-r border-[var(--border-hairline)] flex flex-col h-full overflow-y-auto">
+    <aside className="w-[248px] flex-shrink-0 bg-[var(--bg-sidebar)] border-r border-[var(--border-hairline)] flex flex-col h-full overflow-y-auto">
       <div className="px-4 pt-5 pb-2.5 text-[12.5px] font-semibold text-[var(--text-muted)]">Workspace</div>
 
       <nav className="px-2.5 space-y-1">
@@ -61,23 +60,6 @@ export default function DocsSidebar({ activeSection, onSelectSection, onOpenAskA
           );
         })}
       </nav>
-
-      {/* Blue Spotlight CTA for Ask the Codebase */}
-      <div className="px-3 pt-5">
-        <button
-          type="button"
-          onClick={onOpenAskAI}
-          className="pressable w-full p-3.5 rounded-[11px] bg-[var(--accent-soft)] border border-[var(--accent-border)] hover:border-[var(--accent)] text-left space-y-1"
-        >
-          <div className="flex items-center gap-2 text-[13.5px] font-semibold text-[var(--accent-ink)]">
-            <Sparkles className="w-4 h-4 text-[var(--accent)]" strokeWidth={2} />
-            <span>Ask the Codebase</span>
-          </div>
-          <p className="text-[12.5px] text-[var(--text-secondary)] leading-[1.45]">
-            Ask questions with grounded file:line citations via Gemini.
-          </p>
-        </button>
-      </div>
 
       <div className="mt-auto p-4 border-t border-[var(--border-hairline)] space-y-2 text-[12.5px] font-mono">
         <div className="flex justify-between gap-2">

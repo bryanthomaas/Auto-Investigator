@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ThinkingOrb } from 'thinking-orbs';
-import { Check, AlertCircle, Sun, Moon } from 'lucide-react';
+import { Check, AlertCircle, Sun, Moon, Sparkles } from 'lucide-react';
 import AutoDocLogo from '../common/AutoDocLogo';
 import { useTheme } from '../../context/ThemeContext';
-import { Button, Card } from '../ui/primitives';
+import { Button, Card, Badge } from '../ui/primitives';
 
 const STAGE_LABELS = {
   QUEUED: 'Connecting to repository',
@@ -30,20 +30,18 @@ export default function LiveProgress({
   message,
   error,
   toolTrace = [],
+  hasGemini = false,
   readyToOpen = false,
   onReadyForWorkspace,
   onRetry,
 }) {
   const { isDark, toggleTheme } = useTheme();
 
-  // Smoothly interpolated percentage with adaptive fast pacing
   const [displayProgress, setDisplayProgress] = useState(2);
-  const [exiting, setExiting] = useState(false);
   const displayRef = useRef(2);
   const targetRef = useRef(Math.max(8, progress || 8));
   const finishedRef = useRef(false);
 
-  // Sequential paced reveal queue + auto-scrolling activity feed
   const [visibleSteps, setVisibleSteps] = useState([]);
   const [displayedMessage, setDisplayedMessage] = useState(message || 'Preparing repository');
   const seenKeysRef = useRef(new Set());
@@ -54,15 +52,12 @@ export default function LiveProgress({
     targetRef.current = Math.max(targetRef.current, progress || 0);
   }, [progress]);
 
-  // Smoothly scroll the activity log downward as every new event arrives
+  // Smoothly auto-scroll activity feed downward as new events arrive
   useEffect(() => {
     const el = logScrollRef.current;
-    if (el) {
-      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-    }
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   }, [visibleSteps.length]);
 
-  // Enqueue stage & tool trace messages sequentially
   useEffect(() => {
     if (message && !seenKeysRef.current.has(`msg:${message}`)) {
       seenKeysRef.current.add(`msg:${message}`);
@@ -92,18 +87,17 @@ export default function LiveProgress({
     });
   }, [toolTrace]);
 
-  // Drain log queue smoothly (180ms adaptive cadence so fast runs stay snappy yet readable)
   useEffect(() => {
     const timer = setInterval(() => {
       if (pendingQueueRef.current.length === 0) return;
       const next = pendingQueueRef.current.shift();
       setDisplayedMessage(next.kind === 'tool' ? `${next.tool}: ${next.title}` : next.title);
       setVisibleSteps((prev) => [...prev.slice(-24), next]);
-    }, 180);
+    }, 170);
     return () => clearInterval(timer);
   }, []);
 
-  // Continuous requestAnimationFrame percentage glide (~1.6–2.2s smooth completion when cached/fast)
+  // Adaptive smooth percentage glide (zero flashbang exit — clean handoff on solid canvas)
   useEffect(() => {
     if (status === 'FAILED') return;
     let rafId = 0;
@@ -119,7 +113,7 @@ export default function LiveProgress({
 
       let next = cur;
       if (cur < rawTarget) {
-        const rate = readyToOpen ? 56 : 30;
+        const rate = readyToOpen ? 60 : 30;
         next = Math.min(rawTarget, cur + dt * rate);
       } else if (!readyToOpen && cur < softCeiling) {
         next = Math.min(softCeiling, cur + dt * 2.0);
@@ -131,10 +125,9 @@ export default function LiveProgress({
 
       if (readyToOpen && rounded >= 100 && pendingQueueRef.current.length === 0 && !finishedRef.current) {
         finishedRef.current = true;
-        setExiting(true);
         setTimeout(() => {
           if (onReadyForWorkspace) onReadyForWorkspace();
-        }, 280);
+        }, 180);
         return;
       }
 
@@ -154,22 +147,25 @@ export default function LiveProgress({
     .replace(/^demo:\/\//i, '');
 
   return (
-    <div
-      className={`min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col view-enter transition-all duration-300 ${
-        exiting ? 'opacity-0 scale-[0.985]' : 'opacity-100 scale-100'
-      }`}
-    >
+    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col">
       <header
         className="h-16 border-b border-[var(--border-hairline)] px-6 md:px-10 flex items-center justify-between"
         style={{ backgroundColor: 'var(--bg-header)' }}
       >
         <AutoDocLogo size={28} showWordmark={true} />
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2.5">
+          {hasGemini && (
+            <Badge tone="accent" className="hidden sm:inline-flex">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>AI Mode</span>
+            </Badge>
+          )}
           <Button
             type="button"
             variant="ghost"
             size="sm"
             onClick={toggleTheme}
+            title={isDark ? 'Switch to Light mode' : 'Switch to Dark mode'}
             aria-label="Toggle theme"
           >
             {isDark ? <Sun className="w-4 h-4 text-[var(--accent-ink)]" /> : <Moon className="w-4 h-4 text-[var(--accent)]" />}
@@ -181,7 +177,7 @@ export default function LiveProgress({
       </header>
 
       <main className="flex-1 flex items-center justify-center px-6 py-10">
-        <Card className="w-full max-w-3xl p-8 md:p-10 shadow-float border-[var(--border-strong)]">
+        <Card className="panel-enter w-full max-w-3xl p-8 md:p-10 shadow-float border-[var(--border-strong)]">
           {status === 'FAILED' ? (
             <div className="flex flex-col items-center text-center space-y-4">
               <div className="w-14 h-14 rounded-full bg-[var(--negative-soft)] border border-[var(--negative-border)] flex items-center justify-center text-[var(--negative)]">

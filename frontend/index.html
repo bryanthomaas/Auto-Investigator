@@ -3,23 +3,37 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="light" />
-    <meta name="theme-color" content="#FAFAFA" />
     <meta name="description" content="Auto-Investigator — Autonomous Java repository analysis, JUnit 5 testing, verified patching, and Pull Request generation" />
 
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 
-    <!-- Geist Sans + Geist Mono -->
+    <!-- Synchronous pre-paint theme bootstrapper: eliminates white flash on reload/reset -->
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem('auto_investigator_theme');
+          if (t !== 'dark' && t !== 'light') {
+            t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+          }
+          var root = document.documentElement;
+          root.dataset.theme = t;
+          root.style.colorScheme = t;
+          root.style.backgroundColor = t === 'dark' ? '#000000' : '#FAFAFA';
+        } catch (e) {}
+      })();
+    </script>
+
+    <!-- Plus Jakarta Sans (UI & prose) + JetBrains Mono (all code) -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&family=Geist:wght@400;500;600&display=swap"
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
 
     <title>Auto-Investigator · Java Repository Agent</title>
   </head>
-  <body class="bg-[#FAFAFA] text-[#171717] antialiased selection:bg-[#2563EB]/15 selection:text-[#171717]">
+  <body class="antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>

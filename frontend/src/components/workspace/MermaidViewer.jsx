@@ -68,7 +68,7 @@ const MermaidViewer = React.memo(function MermaidViewer({
       },
       themeVariables: isDark
         ? {
-            fontFamily: 'Geist, -apple-system, sans-serif',
+            fontFamily: '"Plus Jakarta Sans", -apple-system, sans-serif',
             fontSize: '15px',
             background: '#000000',
             primaryColor: '#111116',
@@ -80,7 +80,7 @@ const MermaidViewer = React.memo(function MermaidViewer({
             edgeLabelBackground: '#0A0A0D',
           }
         : {
-            fontFamily: 'Geist, -apple-system, sans-serif',
+            fontFamily: '"Plus Jakarta Sans", -apple-system, sans-serif',
             fontSize: '15px',
             background: '#FFFFFF',
             primaryColor: '#FFFFFF',
@@ -247,15 +247,7 @@ const MermaidViewer = React.memo(function MermaidViewer({
           <span className="text-[12.5px] font-mono font-semibold text-[var(--accent-ink)] mr-1 tabular">
             {Math.round(scale * 100)}%
           </span>
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => setScale((s) => Math.max(MIN_SCALE, +(s - 0.2).toFixed(2)))}
-            title="Zoom out"
-            aria-label="Zoom out"
-          >
-            <ZoomOut className="w-4 h-4" strokeWidth={1.75} />
-          </Button>
+          {/* Zoom In (+) on the left, Zoom Out (-) on the right */}
           <Button
             size="sm"
             variant="secondary"
@@ -264,6 +256,15 @@ const MermaidViewer = React.memo(function MermaidViewer({
             aria-label="Zoom in"
           >
             <ZoomIn className="w-4 h-4" strokeWidth={1.75} />
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => setScale((s) => Math.max(MIN_SCALE, +(s - 0.2).toFixed(2)))}
+            title="Zoom out"
+            aria-label="Zoom out"
+          >
+            <ZoomOut className="w-4 h-4" strokeWidth={1.75} />
           </Button>
           <Button size="sm" variant="secondary" onClick={resetView} title="Reset view" aria-label="Reset view">
             <RotateCcw className="w-4 h-4" strokeWidth={1.75} />
